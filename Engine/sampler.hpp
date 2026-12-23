@@ -3,7 +3,7 @@
 #include "program.hpp"
 #include "axis.hpp"
 
-namespace axiom {
+namespace conum {
 
 struct Viewport {
     double width, height, origin_x, origin_y;
@@ -145,4 +145,4 @@ private:
     }
 };
 
-} // namespace axiom
+} // namespace conum

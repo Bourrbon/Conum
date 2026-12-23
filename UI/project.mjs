@@ -6,7 +6,7 @@ export const palette = ['#3365f6', '#ee5058', '#00a480', '#9252db', '#ef8b22', '
 export const weights = [1.75, 2.8, 4.5];
 export const lineTypes = ['solid', 'dashed', 'dotted'];
 export const limit = 48;
-export const storageKey = 'axiom.graph.v1';
+export const storageKey = 'conum.graph.v1';
 
 export function makeRow(index, source = '') {
   return { source, visible: true, color: palette[index % palette.length], width: weights[1], lineType: 'solid' };

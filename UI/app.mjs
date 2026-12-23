@@ -87,7 +87,7 @@ function applyTheme() {
 applyTheme();
 darkTheme.onchange = () => {
   applyTheme();
-  try { localStorage.setItem('axiom.theme', document.documentElement.dataset.theme); }
+  try { localStorage.setItem('conum.theme', document.documentElement.dataset.theme); }
   catch { /* The switch still works for the current session. */ }
 };
 
@@ -196,7 +196,7 @@ $('#rename').onclick = () => {
 };
 function setTitle() {
   $('#title').textContent = state.title;
-  document.title = state.title + ' — Axiom';
+  document.title = state.title + ' — Conum';
 }
 $('#rename-form').onsubmit = e => {
   e.preventDefault();
@@ -285,7 +285,7 @@ $('#file').onchange = async e => {
     const next = parseProject(await file.text());
     remember();
     load(next);
-  } catch { toast('Не удалось открыть файл. Выберите проект Axiom в формате JSON.'); }
+  } catch { toast('Не удалось открыть файл. Выберите проект Conum в формате JSON.'); }
 };
 function download(blob, extension) {
   if (!blob) { toast('Не удалось создать файл'); return; }

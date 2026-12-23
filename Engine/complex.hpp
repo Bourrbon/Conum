@@ -3,7 +3,7 @@
 #include "math.hpp"
 
 // Freestanding equivalents of the complex operations used by the calculator.
-namespace axiom::cx {
+namespace conum::cx {
 constexpr double pi = 3.14159265358979323846;
 constexpr double nan = __builtin_nan("");
 
@@ -91,4 +91,4 @@ inline Complex arcsine(Complex a) noexcept {
 inline Complex arctangent(Complex a) noexcept {
     return Complex{0,.5}*(logarithm(1-unit*a) - logarithm(1+unit*a));
 }
-} // namespace axiom::cx
+} // namespace conum::cx

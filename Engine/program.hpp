@@ -3,7 +3,7 @@
 #include "../Numerical Methods/quadrature.hpp"
 #include "gamma.hpp"
 
-namespace axiom {
+namespace conum {
 
 // Wire format of Numerical Methods/expression.mjs. Never reinterpret a JS
 // float as an enum until the opcode and stack effects have been checked.
@@ -402,6 +402,6 @@ private:
     mutable unsigned integrals_ = 0;
 };
 
-} // namespace axiom
+} // namespace conum
 
 #include "complex_program.hpp"

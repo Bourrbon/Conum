@@ -2,7 +2,7 @@ export function setupPanel() {
   const panel = document.querySelector('#panel');
   const handle = document.querySelector('#panel-resizer');
   const layout = panel.parentElement;
-  const key = 'axiom.panelWidth';
+  const key = 'conum.panelWidth';
   const minWidth = 300, minPlot = 320;
   let maxWidth, preferred, drag;
   const clamp = width => Math.max(minWidth, Math.min(maxWidth, Math.round(width)));

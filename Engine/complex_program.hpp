@@ -2,7 +2,7 @@
 
 #include "program.hpp"
 
-namespace axiom {
+namespace conum {
 
 // Use the checked instruction stream, local scopes and work budget of the
 // real interpreter. Only the complex mode pays for two-component arithmetic.
@@ -154,4 +154,4 @@ inline auto Program::run_complex(unsigned start, unsigned end, Complex z, unsign
     return workspace_[start];
 }
 
-} // namespace axiom
+} // namespace conum

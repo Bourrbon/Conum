@@ -2,7 +2,7 @@
 
 // The freestanding wasm32 target provides arithmetic, sqrt, abs and rounding.
 // Transcendental functions share the browser's Math implementation.
-namespace axiom::math {
+namespace conum::math {
 [[clang::import_module("math"), clang::import_name("sin")]]   double sin(double) noexcept;
 [[clang::import_module("math"), clang::import_name("cos")]]   double cos(double) noexcept;
 [[clang::import_module("math"), clang::import_name("tan")]]   double tan(double) noexcept;

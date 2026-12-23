@@ -2,7 +2,7 @@
 
 #include "complex.hpp"
 
-namespace axiom::special {
+namespace conum::special {
 using cx::Complex;
 using cx::pi;
 constexpr double log_pi = 1.14472988584940017414;
@@ -120,4 +120,4 @@ inline Complex psi(Complex z) noexcept {
     if (z.re >= .5) return right_psi(z);
     return right_psi(1-z) - pi/cx::tangent({Reduced{z.re}.angle, pi*z.im});
 }
-} // namespace axiom::special
+} // namespace conum::special

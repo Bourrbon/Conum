@@ -2,7 +2,7 @@
 
 #include "sampler.hpp"
 
-namespace axiom {
+namespace conum {
 
 // Marching squares on F(x,y) = 0. Keep one row of field samples and emit
 // the same screen-space segments as the explicit function sampler.
@@ -117,4 +117,4 @@ private:
     }
 };
 
-} // namespace axiom
+} // namespace conum

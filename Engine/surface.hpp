@@ -3,7 +3,7 @@
 #include "program.hpp"
 #include "axis.hpp"
 
-namespace axiom {
+namespace conum {
 
 // Positions in the viewing cube [-1,1]^3, followed by unit normals.
 // The same indexed mesh serves GPU drawing, picking and offline export.
@@ -160,4 +160,4 @@ public:
     }
 };
 
-} // namespace axiom
+} // namespace conum

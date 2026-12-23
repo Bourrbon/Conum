@@ -1,6 +1,6 @@
 #pragma once
 
-namespace axiom {
+namespace conum {
 
 enum class Rule : unsigned char { midpoint, trapezoid, simpson, kronrod };
 
@@ -128,4 +128,4 @@ struct Panel {
     return sign * (simpson ? h / 3 : h) * sum.value;
 }
 } // namespace quadrature
-} // namespace axiom
+} // namespace conum

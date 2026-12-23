@@ -2,7 +2,7 @@
 
 #include "math.hpp"
 
-namespace axiom {
+namespace conum {
 
 // Coordinate transforms belong to the viewport. Expressions, derivatives
 // and integrals always receive the original mathematical coordinates.
@@ -29,4 +29,4 @@ struct Box {
     Axis x, y, z;
 };
 
-} // namespace axiom
+} // namespace conum
