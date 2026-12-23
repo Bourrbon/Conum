@@ -1,7 +1,8 @@
 import { grid, labels, formatNumber, formatComplex, formatAxis, axisValue, axisPosition } from 'grid';
 import { createRenderer, exportCurves, strokeSegments } from 'renderer';
 import { icon } from 'icons';
-import { initialOrbit, createSpace, nearestAxis } from 'space';
+import { projection } from 'surfaces';
+import { initialOrbit, createSpace, nearestAxis, anchorZoom } from 'space';
 
 const clamp = (n, low, high) => Math.min(high, Math.max(low, n));
 export const initialCamera = () => ({ x: 0, y: 0, zoom: 1 });
@@ -126,9 +127,10 @@ export function createPlot(kernel, readCurves, save) {
     redraw();
     save();
   }
-  function zoomBy(factor, point, axis) {
+  function zoomBy(factor, point, axis, destination = point) {
     const cam = spatial ? activeOrbit : camera;
     const before = view();
+    const scene = spatial && point && projection(before, cam);
     const logs = [settings.logX, settings.logY, settings.logZ];
     const next = zooms(cam).map((z,i) => axis === undefined || axis === i
       ? clamp(z*factor, logs[i] ? .01 : 1e-4, 1e5) : z);
@@ -136,6 +138,7 @@ export function createPlot(kernel, readCurves, save) {
     cam.zoomY = next[1];
     if (spatial) {
       cam.zoomZ = next[2];
+      if (scene) anchorZoom(cam, scene, projection(before, cam), point, destination, space.hit(point)?.position);
       redraw();
       save();
       return;
@@ -315,7 +318,11 @@ export function createPlot(kernel, readCurves, save) {
       const other = [...pointers.values()].find(pt => pt !== last);
       const d1 = Math.hypot(last.x-other.x, last.y-other.y);
       const d2 = Math.hypot(p.x-other.x, p.y-other.y);
-      if (d1 > 0 && d2 > 0) zoomBy(d2/d1, other);
+      if (d1 > 0 && d2 > 0) {
+        const midpoint = pt => ({ x: (pt.x+other.x)/2, y: (pt.y+other.y)/2 });
+        if (spatial) zoomBy(d2/d1, midpoint(last), undefined, midpoint(p));
+        else zoomBy(d2/d1, other);
+      }
     } else if (e.shiftKey) {
       const dx = p.x-last.x, dy = p.y-last.y;
       drag ??= axisAt(last, { x: dx, y: dy });
@@ -388,6 +395,10 @@ export function createPlot(kernel, readCurves, save) {
     settings[key] = e.target.checked;
     if (key === 'logX') camera.x = 0;
     if (key === 'logY') camera.y = 0;
+    if (key.startsWith('log')) {
+      const axis = ['logX','logY','logZ'].indexOf(key);
+      for (const cam of [orbit, reOrbit]) cam.focus[axis] = 0;
+    }
     if (key.startsWith('log') && settings[key]) {
       // Preserve the other axes when a very wide linear view switches to log.
       for (const cam of [camera, orbit, reOrbit]) {
@@ -437,8 +448,10 @@ export function createPlot(kernel, readCurves, save) {
     restore(state) {
       Object.assign(settings, state.settings);
       Object.assign(camera, { zoomY: undefined }, state.camera);
-      Object.assign(orbit, { zoomY: undefined, zoomZ: undefined }, state.orbit);
-      Object.assign(reOrbit, { zoomY: undefined, zoomZ: undefined }, state.reOrbit ?? initialOrbit());
+      for (const [cam, data] of [[orbit,state.orbit],[reOrbit,state.reOrbit]]) {
+        Object.assign(cam, initialOrbit(), { zoomY: undefined, zoomZ: undefined }, data);
+        cam.focus = [...cam.focus];
+      }
       setMode(state.mode, state.realImag);
       syncSettings();
       redraw();

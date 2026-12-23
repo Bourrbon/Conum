@@ -17,7 +17,7 @@ export function project(demo = false) {
   return {
     version: 2, title: 'Новый график',
     rows: sources.map((source, i) => makeRow(i, source)),
-    settings: defaultSettings(), camera: initialCamera(), mode: '2d', orbit: initialOrbit(),
+    settings: defaultSettings(), camera: initialCamera(), mode: '2d', realImag: true, orbit: initialOrbit(),
   };
 }
 
@@ -100,6 +100,12 @@ export function parseProject(text) {
     check([yaw,pitch,zoom].every(Number.isFinite) && Math.abs(yaw) <= 2*Math.PI &&
       Math.abs(pitch) <= 1.56 && zoom >= 1e-4 && zoom <= 1e5);
     state[key] = { yaw, pitch, zoom };
+    const { focus } = value[key];
+    if (focus !== undefined) {
+      check(Array.isArray(focus) && focus.length === 3 && focus.every((n,i) =>
+        Number.isFinite(n) && Math.abs(n) <= (value.settings[['logX','logY','logZ'][i]] ? 300 : 1e8)));
+      state[key].focus = focus;
+    }
     readZoom(value[key], state[key], 'zoomY');
     readZoom(value[key], state[key], 'zoomZ');
   }

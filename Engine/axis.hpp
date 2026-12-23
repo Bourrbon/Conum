@@ -9,19 +9,21 @@ namespace conum {
 struct Axis {
     double scale;
     bool logarithmic;
+    double center = 0; // In axis units (decades on a logarithmic scale).
 
     [[nodiscard]] bool valid() const noexcept {
         return scale > 0 && __builtin_isfinite(scale);
     }
 
     [[nodiscard]] double value(double position) const noexcept {
-        if (!logarithmic) return position / scale;
-        const auto x = math::pow(10, position / scale);
+        const double coordinate = center + position / scale;
+        if (!logarithmic) return coordinate;
+        const auto x = math::pow(10, coordinate);
         return x > 0 && __builtin_isfinite(x) ? x : __builtin_nan("");
     }
 
     [[nodiscard]] double position(double x) const noexcept {
-        return scale * (logarithmic ? math::log10(x) : x);
+        return scale * ((logarithmic ? math::log10(x) : x) - center);
     }
 };
 

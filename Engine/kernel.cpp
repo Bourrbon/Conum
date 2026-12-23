@@ -46,9 +46,9 @@ auto evaluate_complex(double x, double y) noexcept -> const conum::cx::Complex* 
 
 [[clang::export_name("surface")]]
 int build_surface(double rx, double ry, double rz, bool log_x, bool log_y, bool log_z,
-                  bool implicit, bool complex, bool real_imag) noexcept {
+                  bool implicit, bool complex, bool real_imag, double cx, double cy, double cz) noexcept {
     selected.begin_batch();
-    const conum::Box box{{1/rx, log_x}, {1/ry, log_y}, {1/rz, log_z}};
+    const conum::Box box{{1/rx, log_x, cx}, {1/ry, log_y, cy}, {1/rz, log_z, cz}};
     surface.build(selected, box, implicit, complex, real_imag);
     return surface.overflow ? -1 : static_cast<int>(surface.index_count);
 }

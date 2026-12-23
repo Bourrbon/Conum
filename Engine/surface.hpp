@@ -37,7 +37,6 @@ class Surface {
     static constexpr unsigned n = 129;
     void height_field(const Program& f, Box box, bool complex, bool real_imag) noexcept {
         constexpr double h = 2. / (n - 1);
-        // Only nonnegative moduli start at the bottom of the viewing cube.
         const auto height = [&](double x, double y, unsigned k) {
             x = box.x.value(x);
             y = box.y.value(y);
@@ -45,8 +44,7 @@ class Surface {
             const auto value = f.complex(x, y);
             if (!value.finite()) return cx::nan;
             if (k < n*n) colors[k] = static_cast<float>(real_imag ? value.im : value.angle());
-            if (real_imag) return box.z.position(value.re);
-            return box.z.position(value.magnitude()) - (box.z.logarithmic ? 0 : 1);
+            return box.z.position(real_imag ? value.re : value.magnitude());
         };
         for (unsigned j = 0; j < n; ++j)
             for (unsigned i = 0; i < n; ++i)

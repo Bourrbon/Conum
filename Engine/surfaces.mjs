@@ -42,23 +42,27 @@ function vertexColors(mesh, radius) {
 
 // All surfaces share an orthographic view in units of the input radius.
 export function projection({ width, height, dpr, complex = false, realImag = false,
-  logX = false, logY = false, logZ = false }, { yaw, pitch, zoom, zoomY = zoom, zoomZ = zoom }) {
+  logX = false, logY = false, logZ = false }, { yaw, pitch, zoom, zoomY = zoom, zoomZ = zoom, focus = [0,0,0] }) {
   const c = Math.cos(yaw), s = Math.sin(yaw), u = Math.cos(pitch), v = Math.sin(pitch);
-  // Leave room under the front corner for the complex color scale.
-  const margin = Math.min(height*.19, width < 500 ? 64 : width < 840 ? 74 : 32);
-  const scale = complex ? Math.min(width / 3.52, (height-2*margin) / Math.sqrt(12)) :
-    Math.min(width / 3.42, height / 3.55);
   const right = [c,s,0], up = [-s*v,c*v,u], depth = [s*u,-c*u,v];
+  // Fit the projected cube, including at a pole or along an edge.
+  const padding = Math.min(20, width*.045, height*.045);
+  const legendRoom = complex && width < 680 && width >= 251 && height >= 155 ? 30 : 0;
+  const centerY = (height-legendRoom)/2;
+  const span = basis => 2*basis.reduce((sum,n) => sum + Math.abs(n), 0);
+  const scale = Math.min((width-2*padding)/span(right), (height-legendRoom-2*padding)/span(up));
   const logs = [logX, logY, logZ];
   const radii = [zoom, zoomY, zoomZ].map((z,i) => logs[i] ? Math.min(290, 2/z) : 5/z);
+  const centers = [...focus];
+  if (complex && !realImag && !logZ) centers[2] += radii[2];
   const radius = 5 / zoom; // Reference range of the imaginary color legend.
-  const xy = (x, y, z) => [width/2 + scale*(c*x+s*y), height/2 - scale*(-s*v*x+c*v*y+u*z)];
-  return { width, height, dpr, right, up, depth, radius, radii, logs, scale, xy, complex, realImag };
+  const xy = (x, y, z) => [width/2 + scale*(c*x+s*y), centerY - scale*(-s*v*x+c*v*y+u*z)];
+  return { width, height, dpr, right, up, depth, radius, radii, centers, logs, scale, centerY, xy, complex, realImag };
 }
 
 const shader = `
 struct Scene {
-  right: vec4f, up: vec4f, depth: vec4f, color: vec4f, style: vec4f, lines: vec4f,
+  right: vec4f, up: vec4f, depth: vec4f, color: vec4f, style: vec4f, lines: vec4f, gridOffset: vec4f,
 }
 @group(0) @binding(0) var<uniform> scene: Scene;
 struct Vertex {
@@ -69,7 +73,7 @@ struct Vertex {
 }
 @vertex fn vertex(@location(0) p: vec3f, @location(1) n: vec3f, @location(2) hue: vec4f) -> Vertex {
   let d = dot(p,scene.depth.xyz);
-  let clip = vec4f(dot(p,scene.right.xyz)*scene.right.w, dot(p,scene.up.xyz)*scene.up.w, 0.5-0.25*d, 1.);
+  let clip = vec4f(dot(p,scene.right.xyz)*scene.right.w, dot(p,scene.up.xyz)*scene.up.w+scene.style.x, 0.5-0.25*d, 1.);
   return Vertex(clip,p,n,select(scene.color.rgb,hue.rgb,scene.depth.w>0.));
 }
 fn shade(in: Vertex) -> vec3f {
@@ -79,7 +83,7 @@ fn shade(in: Vertex) -> vec3f {
   let light = dot(n,vec3f(-0.36,-0.48,0.8))*select(-1.,1.,facing>=0.);
   let lit = clamp(0.52+0.38*light+0.1*abs(facing),0.,1.);
   let color = in.color*(0.46+0.58*lit)+vec3f(select(0.32,0.15,scene.depth.w>0.)*lit*lit);
-  let grid = p*scene.lines.xyz;
+  let grid = p*scene.lines.xyz+scene.gridOffset.xyz;
   let slope = fwidth(grid);
   let offset = abs(fract(grid+0.5)-0.5);
   let dist = select(vec3f(100.), offset/max(vec3f(0.00001),slope), slope>vec3f(0.00001));
@@ -173,7 +177,7 @@ async function gpuPipeline(canvas, lost) {
     return device.createBuffer({ size, usage: usage | GPUBufferUsage.COPY_DST });
   }
   function createSlot() {
-    const uniform = buffer(96, GPUBufferUsage.UNIFORM);
+    const uniform = buffer(112, GPUBufferUsage.UNIFORM);
     const group = device.createBindGroup({ layout: uniforms,
       entries: [{ binding: 0, resource: { buffer: uniform } }] });
     return { uniform, group };
@@ -249,7 +253,7 @@ async function gpuPipeline(canvas, lost) {
       device.queue.writeBuffer(slot.uniform, 0, new Float32Array([
         ...v.right, 2*v.scale/v.width, ...v.up, 2*v.scale/v.height, ...v.depth, curve.phase ? 1 : 0,
         ...rgb(curve.color).map(n => n/255), curve.opacity ?? 1,
-        0, curve.width*.2*v.dpr, pattern(curve), +curve.implicit, ...v.lines, 0,
+        1-2*v.centerY/v.height, curve.width*.2*v.dpr, pattern(curve), +curve.implicit, ...v.lines, 0, ...v.gridOffset, 0,
       ]));
       if ((curve.opacity ?? 1) === 1) drawSlot(pass, slot);
     });
@@ -284,7 +288,7 @@ function project(v, item) {
     const x = p[k], y = p[k+1], z = p[k+2];
     screen[j+2] = x*depth[0]+y*depth[1]+z*depth[2];
     screen[j] = v.width/2 + scale*(x*right[0]+y*right[1]);
-    screen[j+1] = v.height/2 - scale*(x*up[0]+y*up[1]+z*up[2]);
+    screen[j+1] = v.centerY - scale*(x*up[0]+y*up[1]+z*up[2]);
   }
   return item.screen = screen;
 }
@@ -307,11 +311,9 @@ export function pickSurface(v, meshes, { x, y }) {
       const coords = [0,1,2].map(m => (1-b-c)*p[2*i+m]+b*p[2*j+m]+c*p[2*l+m]);
       if (coords.some(n => Math.abs(n) > 1.00001)) continue;
       best = d;
-      match = { px: x, py: y, coords: coords.map((n,i) => v.logs[i] ? 10**(n*v.radii[i]) : n*v.radii[i]), color: item.curve.color };
-      if (item.mesh.angles || item.mesh.imaginary) {
-        if (item.mesh.angles && !v.logs[2]) match.coords[2] += v.radii[2];
-        match.curve = item.curve;
-      }
+      const position = coords.map((n,i) => v.centers[i] + n*v.radii[i]);
+      match = { px: x, py: y, position, coords: position.map((n,i) => v.logs[i] ? 10**n : n),
+        color: item.curve.color, curve: item.curve };
     }
   }
   return match;
@@ -382,7 +384,7 @@ export function rasterize(ctx, v, meshes) {
         for (let m=0;m<3;m++) {
           const coord=v0*p[2*i+m]+v1*p[2*j+m]+v2*p[2*l+m];
           if (Math.abs(coord)>1.00001) { clip=true; break; }
-          const grid=coord*v.lines[m];
+          const grid=coord*v.lines[m]+(v.gridOffset?.[m] ?? 0);
           phase+=grid;
           if ((curve.implicit || m<2) && slope[m]!==Infinity)
             nearest=Math.min(nearest,Math.abs(grid-Math.round(grid))*slope[m]);

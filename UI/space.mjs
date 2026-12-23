@@ -2,7 +2,23 @@ import { gridStep, formatNumber, axisPosition, axisTicks } from 'grid';
 import { projection, surfaceRenderer, rasterize, pickSurface, phaseStops, phaseColor,
   imaginaryStops, imaginaryColor } from 'surfaces';
 
-export const initialOrbit = () => ({ yaw: .65, pitch: .52, zoom: 1 });
+export const initialOrbit = () => ({ yaw: .65, pitch: .78, zoom: 1, focus: [0,0,0] });
+
+// Keep the picked point at the same place in the newly sampled cube.
+// In empty space use the plane through the center facing the camera.
+export function anchorZoom(orbit, before, after, point, destination, hit) {
+  const depth = hit ? before.depth.reduce((sum,n,i) =>
+    sum + n*(hit[i]-before.centers[i])/before.radii[i], 0) : 0;
+  const horizontal = (point.x-before.width/2)/before.scale;
+  const vertical = (before.centerY-point.y)/before.scale;
+  orbit.focus = before.radii.map((r,i) => {
+    const position = horizontal*before.right[i] + vertical*before.up[i] + depth*before.depth[i];
+    const motion = ((destination.x-point.x)*before.right[i] - (destination.y-point.y)*before.up[i])/before.scale;
+    const shift = before.centers[i]-after.centers[i] + position*(r-after.radii[i]) - motion*after.radii[i];
+    const limit = before.logs[i] ? 300 : 1e8;
+    return Math.max(-limit, Math.min(limit, orbit.focus[i]+shift));
+  });
+}
 
 // Keep the scale in the plot itself so a PNG is also self-explanatory.
 function legend(ctx, { width, height, dpr, realImag, radius }, colors) {
@@ -68,13 +84,12 @@ export function nearestAxis(view, orbit, p) {
 }
 
 function frame(ctx, v, settings, colors, bands) {
-  const { xy, radii, logs, scale, dpr, width, height, complex } = v;
+  const { xy, radii, centers, logs, scale, dpr, width, height, complex } = v;
   const { floor, axes } = sceneAxes(v);
-  const base = complex && !v.realImag && !logs[2] ? -1 : 0;
+  const origin = radii.map((radius,i) => -centers[i]/radius);
   const ticks = radii.map((radius,i) => {
-    const offset = i === 2 ? base : 0;
-    return axisTicks((-1-offset)*radius, (1-offset)*radius, Math.max(125,scale*1.15)/radius, logs[i])
-      .map(tick => ({ ...tick, t: tick.t/radius+offset }));
+    return axisTicks(centers[i]-radius, centers[i]+radius, Math.max(125,scale*1.15)/radius, logs[i])
+      .map(tick => ({ ...tick, t: (tick.t-centers[i])/radius }));
   });
   ctx.setTransform(dpr,0,0,dpr,0,0);
   ctx.fillStyle = colors.background;
@@ -102,8 +117,8 @@ function frame(ctx, v, settings, colors, bands) {
   }
   for (const { interval: [lo,hi], color } of bands) {
     if (logs[0] && hi <= 0) continue;
-    const a = Math.max(-1, axisPosition(logs[0] ? Math.max(0,lo) : lo,logs[0])/radii[0]);
-    const b = Math.min(1, axisPosition(hi,logs[0])/radii[0]);
+    const a = Math.max(-1, (axisPosition(logs[0] ? Math.max(0,lo) : lo,logs[0])-centers[0])/radii[0]);
+    const b = Math.min(1, (axisPosition(hi,logs[0])-centers[0])/radii[0]);
     if (a > b) continue;
     ctx.beginPath();
     ctx.moveTo(...xy(a,-1,floor));
@@ -119,9 +134,10 @@ function frame(ctx, v, settings, colors, bands) {
   ctx.lineJoin = 'round';
   ctx.fillStyle = colors.label;
   ctx.beginPath();
-  line(xy(-1,0,base), xy(1,0,base));
-  line(xy(0,-1,base), xy(0,1,base));
-  line(xy(0,0,-1), xy(0,0,1));
+  const [x0,y0,z0] = origin;
+  if (Math.abs(y0)<=1 && Math.abs(z0)<=1) line(xy(-1,y0,z0), xy(1,y0,z0));
+  if (Math.abs(x0)<=1 && Math.abs(z0)<=1) line(xy(x0,-1,z0), xy(x0,1,z0));
+  if (Math.abs(x0)<=1 && Math.abs(y0)<=1) line(xy(x0,y0,-1), xy(x0,y0,1));
   ctx.setLineDash([4,4]);
   stroke(colors.major,1.1);
   ctx.setLineDash([]);
@@ -143,7 +159,7 @@ function frame(ctx, v, settings, colors, bands) {
     const { point } = axes[axis];
     const name = (logs[axis] ? 'log ' : '') + axes[axis].name;
     const [cx,cy] = point(0);
-    const sign = Math.sign((cx-width/2)*dy-(cy-height/2)*dx) || 1;
+    const sign = Math.sign((cx-width/2)*dy-(cy-v.centerY)*dx) || 1;
     ctx.beginPath();
     const tip = point(1+Math.min(.2, 14/(scale*length)));
     line(point(-1), tip);
@@ -174,7 +190,7 @@ export function createSpace(kernel, host, redraw) {
   let visible;
   function sample(curve, v) {
     let data = samples.get(curve.code);
-    const key = [v.radius, ...v.radii, ...v.logs, curve.complex, v.realImag].join();
+    const key = [v.radius, ...v.radii, ...v.centers, ...v.logs, curve.complex, v.realImag].join();
     if (data?.key !== key) {
       const start = performance.now();
       data = { key };
@@ -201,6 +217,7 @@ export function createSpace(kernel, host, redraw) {
         const step = gridStep(Math.max(125,v.scale*1.15)/r);
         return 2*r/(v.logs[i] && r >= 1 ? Math.max(1,step) : step);
       });
+      v.gridOffset = v.lines.map((lines,i) => (v.centers[i]/v.radii[i]*lines) % 1);
       const meshes = [], bands = [];
       for (const curve of curves) {
         if (curve.interval) { bands.push(curve); continue; }
@@ -222,8 +239,9 @@ export function createSpace(kernel, host, redraw) {
         renderer.draw(v, meshes);
       }
     },
+    hit(p) { return visible && pickSurface(visible.v, visible.meshes, p); },
     pick(p) {
-      const hit = visible && pickSurface(visible.v, visible.meshes, p);
+      const hit = this.hit(p);
       if (!hit?.curve?.complex) return hit;
       const [x,y] = hit.coords;
       const { re, im } = kernel.evaluateComplex(hit.curve.code, x, y);

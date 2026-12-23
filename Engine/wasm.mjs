@@ -32,7 +32,8 @@ export async function createKernel(bytes) {
       if (complex && implicit) throw new RangeError('Задайте комплексную функцию в виде f(z)');
       select(code, complex);
       const { radii = [radius, radius, radius], logs = [false, false, false] } = axes;
-      const count = wasm.surface(...radii, ...logs, implicit, complex, realImag);
+      const centers = axes.centers ?? [0, 0, complex && !realImag && !logs[2] ? radii[2] : 0];
+      const count = wasm.surface(...radii, ...logs, implicit, complex, realImag, ...centers);
       if (count < 0 || wasm.exhausted())
         throw new RangeError('Слишком много вычислений для поверхности. Упростите выражение или увеличьте масштаб.');
       return {

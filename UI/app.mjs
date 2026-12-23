@@ -217,7 +217,7 @@ $('.brand').onclick = () => {
 };
 $('#new').onclick = () => {
   remember();
-  load({ ...project(), mode: state.mode, realImag: realImagView() });
+  load({ ...project(), mode: state.mode, realImag: state.realImag });
   rows.querySelector('input').focus();
 };
 $('#demo').onclick = () => { remember(); load(project(true)); };
@@ -245,6 +245,7 @@ $('#re-im-demo').onclick = () => {
 $('#complex-demo').onclick = () => {
   const next = project();
   next.mode = 'complex';
+  next.realImag = false;
   next.title = 'Нули и полюса в ℂ';
   next.orbit.zoom = 2.5;
   next.rows = ['f(z) = (z^3 - a)/(z^3 + a)', 'a = 1', 'f(1 + i)']
