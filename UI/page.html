@@ -28,12 +28,14 @@
 <body>
   <main>
     <header id="topbar">
-      <svg class="brand" viewBox="0 0 36 36" width="28" height="28" role="img">
-        <title>Conum</title>
-        <rect width="36" height="36" rx="10" fill="#345cf5"/>
-        <path d="M5 22.5C10 22.5 10 10 15.1 10S20.1 26 25.1 26C29.1 26 29.6 17 32 14" stroke="white" fill="none" stroke-width="2.85" stroke-linecap="round"/>
-        <circle cx="15" cy="10" r="2.85" fill="white"/>
-      </svg>
+      <button class="brand" title="Открыть пустой график" aria-label="Conum — открыть пустой график">
+        <svg viewBox="0 0 36 36" width="28" height="28" aria-hidden="true">
+          <title>Conum</title>
+          <rect width="36" height="36" rx="10" fill="#345cf5"/>
+          <path d="M5 22.5C10 22.5 10 10 15.1 10S20.1 26 25.1 26C29.1 26 29.6 17 32 14" stroke="white" fill="none" stroke-width="2.85" stroke-linecap="round"/>
+          <circle cx="15" cy="10" r="2.85" fill="white"/>
+        </svg>
+      </button>
       <button id="document" class="quiet" aria-haspopup="true" aria-expanded="false">
         <span id="title">Новый график</span><i data-icon="chevron-down"></i>
       </button>
@@ -48,11 +50,6 @@
         <h1>Выражения</h1>
         <span id="count"></span>
         <div class="spacer"></div>
-        <div class="calculus-tools">
-          <button id="add-sum" title="Добавить сумму" aria-label="Добавить сумму">Σ</button>
-          <button id="add-integral" title="Добавить интеграл. Переменную можно указать перед пределами">∫</button>
-          <button id="add-derivative" title="Добавить производную. Переменную можно указать вторым аргументом">d/dx</button>
-        </div>
         <button id="collapse" class="tool" title="Свернуть панель"><i data-icon="panel"></i></button>
       </div>
       <div class="scroll">
@@ -60,14 +57,16 @@
         <button id="add"><i data-icon="plus"></i>Добавить выражение</button>
       </div>
       <section id="keyboard">
-        <div class="keyboard-bar">
-          <button id="toggle-keys" aria-controls="keys" aria-expanded="true">
-            <i data-icon="keyboard"></i>Клавиатура<i data-icon="chevron-down"></i>
-          </button>
-          <button data-key="!" title="Факториал" aria-label="Факториал">!</button>
+        <button id="toggle-keys" aria-controls="keys" aria-expanded="false">
+          <i data-icon="keyboard"></i>Клавиатура<i data-icon="chevron-down"></i>
+        </button>
+        <div id="keys" hidden>
+          <button id="add-integral" title="Добавить интеграл. Переменную можно указать перед пределами" aria-label="Добавить интеграл">∫</button>
+          <button id="add-sum" title="Добавить сумму" aria-label="Добавить сумму">Σ</button>
+          <button id="add-derivative" title="Добавить производную. Переменную можно указать вторым аргументом" aria-label="Добавить производную">d/dx</button>
           <button data-key="gamma" title="Гамма-функция" aria-label="Гамма-функция">Γ</button>
+          <button data-key="!" title="Факториал" aria-label="Факториал">!</button>
         </div>
-        <div id="keys"></div>
       </section>
     </aside>
     <div id="panel-resizer" role="separator" aria-orientation="vertical" aria-controls="panel"
@@ -218,6 +217,7 @@
     <div id="guide" hidden>
       <p>В режиме <b>3D ℂ → Re–Im</b> попробуйте <code>f(z) = z^2</code>. Высота поверхности равна Re f(z), а цвет показывает Im f(z). Слева внизу расположена цветовая шкала. В меню названия есть пример «Квадрат z² · Re–Im». Кнопка <b>|f| · arg</b> возвращает вид с модулем и аргументом.</p>
       <p>Вводите по одному выражению в строке. <kbd>Enter</kbd> добавляет строку. Можно вставить несколько строк сразу.</p>
+      <p>Раскройте <b>Клавиатуру</b> под списком выражений. В верхнем ряду находятся <b>∫</b>, <b>Σ</b>, <b>d/dx</b>, <b>Γ</b> и <b>!</b>. В комплексном режиме производная обозначена <b>d/dz</b>.</p>
       <p>Щёлкните по нужной части формулы, чтобы поставить курсор. Двойной щелчок выделит число или символ. Для дроби нажмите <kbd>/</kbd>, для степени <kbd>^</kbd>, для индекса <kbd>_</kbd>.</p>
       <p>В режиме <b>3D</b> попробуйте <code>z = sin(x)cos(y)</code> или <code>x^2+y^2+z^2=9</code>. Перетаскивайте график для поворота, меняйте масштаб колесом или двумя пальцами. Домик вернёт исходный вид. В меню названия есть пример «Волны в 3D».</p>
       <p>В режиме <b>3D ℂ → |f| · arg</b> введите <code>f(z) = z^2 + 1</code> или <code>sin(z)</code>. На плоскости <b>z = x + iy</b>, высота равна <b>|f(z)|</b>. Цвет показывает аргумент в радианах от −π до π. В нуле аргумент не определён. Наведите указатель на поверхность, чтобы увидеть значение функции.</p>

@@ -97,7 +97,7 @@ main {
   display: flex; align-items: center; gap: 4px;
   border-bottom: 1px solid var(--line); border-right: 1px solid var(--border);
 }
-.brand { flex: none; }
+.brand:hover { box-shadow: 0 0 0 3px var(--pale-hover); }
 #document { gap: 5px; padding: 5px 6px; min-width: 0; flex-shrink: 1; font-size: 14px; font-weight: 600; }
 #document .icon { color: var(--muted); }
 #title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -125,14 +125,6 @@ h1, h2, p { margin: 0; }
 h1 { font-size: 18px; font-weight: 600; letter-spacing: -.3px; }
 #count { padding: 2px 7px; color: var(--muted); font-size: 12px; font-weight: 600; background: var(--hover); border-radius: 6px; min-width: 22px; text-align: center; }
 #collapse { color: var(--muted); }
-.calculus-tools { display: flex; align-items: center; gap: 3px; }
-.calculus-tools button {
-  height: 32px; min-width: 35px; padding: 0 8px; background: var(--pale); color: var(--accent);
-  font: italic 17px/1 var(--math); border-radius: 7px;
-}
-.calculus-tools button:hover { background: var(--pale-hover); }
-#add-integral { font: 23px/1 var(--math); }
-#add-sum { font: 20px/1 var(--math); }
 .scroll { min-height: 0; flex: 1; overflow: auto; scrollbar-width: thin; }
 .row {
   display: grid; align-items: center; grid-template-columns: 30px minmax(0, 1fr) auto 30px;
@@ -278,23 +270,25 @@ h1 { font-size: 18px; font-weight: 600; letter-spacing: -.3px; }
 #add:hover { background: var(--pale-hover); }
 #add .icon { width: 19px; height: 19px; stroke-width: 2.2; }
 
-#keyboard { flex: none; background: var(--keyboard); border-top: 1px solid var(--line); user-select: none; }
-.keyboard-bar { display: flex; align-items: center; padding-right: 17px; gap: 7px; }
-.keyboard-bar [data-key] {
-  width: 38px; height: 30px; border-radius: 7px; border: 1px solid var(--line);
-  background: var(--function-key); font: 19px/1 var(--math);
+#keyboard {
+  display: flex; flex-direction: column; flex: none; max-height: max(40px, 100% - 135px);
+  background: var(--keyboard); border-top: 1px solid var(--line); user-select: none;
 }
-.keyboard-bar [data-key]:hover { background: var(--pale-hover); border-color: var(--border); }
-#toggle-keys { flex: 1; justify-content: flex-start; padding-left: 21px; height: 50px; font-size: 14px; color: var(--secondary); font-weight: 500; }
+#toggle-keys { justify-content: flex-start; padding-left: 21px; height: 50px; font-size: 14px; color: var(--secondary); font-weight: 500; }
 #toggle-keys:hover { color: var(--accent); }
 #toggle-keys .keyboard { width: 21px; height: 21px; }
 #toggle-keys[aria-expanded=false] .chevron-down { transform: rotate(180deg); }
-#keys { display: grid; grid-template-columns: repeat(6, minmax(0,1fr)); gap: 7px; padding: 0 17px max(19px, env(safe-area-inset-bottom)); }
+#keys {
+  display: grid; grid-template-columns: repeat(6, minmax(0,1fr)); gap: 7px;
+  padding: 4px 17px max(19px, env(safe-area-inset-bottom)); overflow-y: auto; scrollbar-width: thin;
+}
 #keys button {
   font: 17px/1 "Segoe UI", sans-serif; height: clamp(35px, 5vh, 46px); color: var(--text); background: var(--key);
   border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 1px 2px #17274b08;
 }
 #keys button.math { font: 19px/1 var(--math); }
+#keys #add-integral { font-size: 24px; }
+#keys #add-derivative { grid-column: span 2; font-style: italic; }
 #keys .op, #keys .fn { background: var(--function-key); }
 #keys button.op { font-size: 22px; color: var(--accent); }
 #keys .icon { width: 18px; height: 18px; stroke-width: 2; }
@@ -409,6 +403,7 @@ kbd, code { padding: 2px 6px; border-radius: 4px; background: var(--pale); color
 }
 @media (max-width: 760px) {
   main { grid-template: "toolbar" 44px "plot" minmax(0, 1fr) "panel" min(39%, 320px) / 100%; }
+  main:has(#keys:not([hidden])) { grid-template-rows: 44px minmax(0, 1fr) min(70%, 490px, 100% - 144px); }
   #panel-resizer { display: none; }
   #topbar { padding: 0 9px; border-right: 0; }
   #topbar .tool, #export { width: 34px; height: 34px; }
@@ -416,11 +411,15 @@ kbd, code { padding: 2px 6px; border-radius: 4px; background: var(--pale); color
   .panel-top { padding: 0 10px 0 16px; height: 40px; }
   h1 { font-size: 16px; }
   #collapse .icon, #expand-panel .icon { transform: rotate(90deg); }
-  #keyboard { display: none; }
+  #toggle-keys { height: 40px; padding-left: 16px; }
+  #keyboard { max-height: max(88px, 100% - 135px); }
+  #keys { gap: 5px; padding: 4px 12px max(10px, env(safe-area-inset-bottom)); }
+  #keys button { height: 36px; }
   .row { padding: 4px 11px 4px 24px; min-height: 53px; }
   .equation { font-size: 22px; }
   .color { width: 25px; height: 25px; }
   #add { height: 37px; margin: 10px 14px; width: calc(100% - 28px); }
+  #plot { container-type: size; }
   .plot-tools { top: 10px; right: 10px; gap: 7px; }
   #plot .tool { width: 36px; height: 36px; }
   #plot .zoom .tool { width: 34px; height: 34px; }
@@ -431,8 +430,10 @@ kbd, code { padding: 2px 6px; border-radius: 4px; background: var(--pale); color
   #complex-views { top: 52px; width: 144px; }
   .collapsed:not(.expanded) .dimensions { left: 54px; }
 }
-@media (max-height: 500px) and (min-width: 761px) {
-  #keyboard { display: none; }
+@container (height < 230px) {
+  .plot-tools { display: flex; gap: 4px; }
+  .zoom { flex-direction: row; }
+  .zoom:before { width: 1px; height: 26px; }
 }
 @container (width < 359px) {
   .row { padding-inline: 22px 6px; }
@@ -444,5 +445,4 @@ kbd, code { padding: 2px 6px; border-radius: 4px; background: var(--pale); color
   .integral { font-size: 12px; grid-template-columns: minmax(0, 1fr) 74px; gap: 5px; }
   .panel-top { gap: 6px; padding-inline: 12px 8px; }
   h1 { font-size: 16px; }
-  .calculus-tools button { min-width: 29px; padding: 0 5px; }
 }

@@ -1,7 +1,7 @@
 import { icon } from 'icons';
 
 // Buttons change the same text selection as the physical keyboard.
-export function setupKeyboard(resolveField, nextRow) {
+export function setupKeyboard(resolveField, nextRow, addOperation) {
   const keys = document.querySelector('#keys');
   const toggle = document.querySelector('#toggle-keys');
   let axis = 'x';
@@ -53,10 +53,12 @@ export function setupKeyboard(resolveField, nextRow) {
     input.setSelectionRange(a + insert.length - jump, a + insert.length - jump);
     input.dispatchEvent(new Event('input', { bubbles: true }));
   }
-  for (const button of document.querySelectorAll('.keyboard-bar [data-key]')) {
+  for (const button of keys.querySelectorAll('button')) {
+    button.className = 'fn math';
     button.onmousedown = e => e.preventDefault();
-    button.onclick = () => press(button.dataset.key);
+    button.onclick = () => button.dataset.key ? press(button.dataset.key) : addOperation(button.id);
   }
+  const symbols = new Map();
   for (const [i, key] of names.entries()) {
     const button = document.createElement('button');
     if (['left','right','enter','backspace'].includes(key)) button.innerHTML = icon(key);
@@ -69,23 +71,30 @@ export function setupKeyboard(resolveField, nextRow) {
     if (key === 'enter') button.className = 'enter-key';
     button.onmousedown = e => e.preventDefault();
     if (key === 'c') button.id = 'key-c';
+    if (button.firstElementChild?.localName === 'i') symbols.set(key, button.firstElementChild);
     button.onclick = () => press(['b','c','x','y'].includes(key) ? button.textContent : key);
     keys.append(button);
   }
   function toggleKeys(show) {
     keys.hidden = !show;
     toggle.setAttribute('aria-expanded', show);
+    // Keep the system keyboard out of the way, including for newly added rows.
+    const template = document.querySelector('#row').content.querySelector('.rhs input');
+    template.inputMode = show ? 'none' : 'text';
+    for (const input of document.querySelectorAll('.rhs input')) input.inputMode = template.inputMode;
+    if (show) keys.scrollTop = 0;
     const active = document.querySelector('.rhs input:focus');
     active?.scrollIntoView({ block: 'nearest' });
   }
+  toggle.onmousedown = e => e.preventDefault();
   toggle.onclick = () => toggleKeys(keys.hidden);
-  toggleKeys(window.innerHeight >= 640);
-  return mode => {
+  function setMode(mode) {
     const complex = mode === 'complex';
     axis = complex ? 'z' : 'x';
-    const symbols = { b: complex ? 'i' : 'b', c: complex ? 'f' : mode === '3d' ? 'z' : 'c',
+    const labels = { b: complex ? 'i' : 'b', c: complex ? 'f' : mode === '3d' ? 'z' : 'c',
       y: complex ? 'w' : 'y', x: axis, 'x²': axis+'²', 'xⁿ': axis+'ⁿ' };
-    for (const [key,label] of Object.entries(symbols))
-      keys.children[names.indexOf(key)].querySelector('i').textContent = label;
-  };
+    for (const [key,label] of Object.entries(labels)) symbols.get(key).textContent = label;
+    keys.querySelector('#add-derivative').textContent = 'd/d' + axis;
+  }
+  return { setMode, hide: () => toggleKeys(false) };
 }

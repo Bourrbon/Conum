@@ -210,6 +210,11 @@ $('#rename-form').onsubmit = e => {
   }
   modal.close();
 };
+$('.brand').onclick = () => {
+  remember();
+  keyboard.hide();
+  load(project());
+};
 $('#new').onclick = () => {
   remember();
   load({ ...project(), mode: state.mode, realImag: realImagView() });
@@ -265,7 +270,7 @@ $('#fourier').onclick = () => {
   next.rows[8].color = palette[3];
   remember();
   load(next);
-  if (!$('#keys').hidden) $('#toggle-keys').click();
+  keyboard.hide();
   $('.scroll').scrollTop = 0;
 };
 $('#parameters').onclick = () => {
@@ -591,8 +596,7 @@ function modeControls() {
   $('#complex-views').hidden = state.mode !== 'complex';
   for (const button of document.querySelectorAll('#complex-views button'))
     button.setAttribute('aria-pressed', (button.dataset.view === 'cartesian') === realImagView());
-  setKeyboardMode(state.mode);
-  $('#add-derivative').textContent = state.mode === 'complex' ? 'd/dz' : 'd/dx';
+  keyboard.setMode(state.mode);
 }
 for (const button of document.querySelectorAll('#complex-views button')) button.onclick = () => {
   const next = button.dataset.view === 'cartesian';
@@ -627,7 +631,7 @@ function load(next) {
 $('#add').onclick = addRow;
 function addOperation(id) {
   const integral = id === 'add-integral', sum = id === 'add-sum';
-  const active = rows.querySelector('.rhs input:focus');
+  const active = lastInput?.isConnected ? lastInput : null;
   const row = active && state.rows[[...rows.children].indexOf(active.closest('.row'))];
   const result = row && programs.get(row);
   const selection = active?.value.slice(active.selectionStart, active.selectionEnd);
@@ -652,14 +656,10 @@ function addOperation(id) {
   input.setSelectionRange(start + prefix.length, start + prefix.length + body.length);
   input.closest('.row').scrollIntoView({ block: 'nearest' });
 }
-for (const button of document.querySelectorAll('.calculus-tools button')) {
-  button.onmousedown = e => e.preventDefault();
-  button.onclick = () => addOperation(button.id);
-}
-const setKeyboardMode = setupKeyboard(() => {
+const keyboard = setupKeyboard(() => {
   if (lastInput?.isConnected) return lastInput;
   return [...rows.querySelectorAll('.rhs input')].find(input => !input.value) || addRow();
-}, nextRow);
+}, nextRow, addOperation);
 document.addEventListener('keydown', e => {
   if (modal.open || e.isComposing) return;
   if (e.key === 'Escape' && menu) {
