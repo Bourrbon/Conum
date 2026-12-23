@@ -83,12 +83,41 @@ inline Complex tangent(Complex a) noexcept {
     return sine(a)/cosine(a);
 }
 inline Complex arcsine(Complex a) noexcept {
-    if (a.im == 0 && __builtin_fabs(a.re) <= 1) return math::asin(a.re);
+    if (a.im == 0) {
+        if (__builtin_fabs(a.re) <= 1) return math::asin(a.re);
+        const double sign = a.re > 0 ? 1 : -1;
+        return {sign*pi*.5, -sign*math::acosh(__builtin_fabs(a.re))};
+    }
     // Use the odd symmetry in the lower half-plane to avoid cancellation.
     if (a.im > 0) return unit*logarithm(root(1-a*a) - unit*a);
     return -unit*logarithm(root(1-a*a) + unit*a);
 }
 inline Complex arctangent(Complex a) noexcept {
     return Complex{0,.5}*(logarithm(1-unit*a) - logarithm(1+unit*a));
+}
+inline Complex arccotangent(Complex a) noexcept {
+    // Continue the real branch (0, π) through zero.
+    if (a.im == 0) return math::atan2(1, a.re);
+    return pi*.5 - arctangent(a);
+}
+inline Complex arsinh(Complex a) noexcept {
+    if (a.im == 0) return math::asinh(a.re);
+    return -unit*arcsine(unit*a);
+}
+inline Complex arcosh(Complex a) noexcept {
+    if (a.im == 0) {
+        if (a.re >= 1) return math::acosh(a.re);
+        if (a.re <= -1) return {math::acosh(-a.re), pi};
+        return {0, math::acos(a.re)};
+    }
+    // Separate roots preserve the principal branch to the left of −1.
+    return logarithm(a + root(a-1)*root(a+1));
+}
+inline Complex artanh(Complex a) noexcept {
+    if (a.im == 0) {
+        if (__builtin_fabs(a.re) <= 1) return math::atanh(a.re);
+        return {math::atanh(1/a.re), a.re > 0 ? -pi*.5 : pi*.5};
+    }
+    return .5*(logarithm(1+a) - logarithm(1-a));
 }
 } // namespace conum::cx

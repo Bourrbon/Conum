@@ -16,6 +16,9 @@ namespace conum::math {
 [[clang::import_module("math"), clang::import_name("sinh")]]  double sinh(double) noexcept;
 [[clang::import_module("math"), clang::import_name("cosh")]]  double cosh(double) noexcept;
 [[clang::import_module("math"), clang::import_name("tanh")]]  double tanh(double) noexcept;
+[[clang::import_module("math"), clang::import_name("asinh")]] double asinh(double) noexcept;
+[[clang::import_module("math"), clang::import_name("acosh")]] double acosh(double) noexcept;
+[[clang::import_module("math"), clang::import_name("atanh")]] double atanh(double) noexcept;
 [[clang::import_module("math"), clang::import_name("pow")]]   double pow(double, double) noexcept;
 [[clang::import_module("math"), clang::import_name("atan2")]] double atan2(double, double) noexcept;
 }

@@ -23,7 +23,8 @@ class Program {
         derivative = 29, midpoint = 30, trapezoid = 31, simpson = 32, kronrod = 33,
         sum = 34, index = 35, axis_z = 36, bound = 37,
         imaginary = 38, real_part = 39, imag_part = 40, phase = 41, conjugate = 42,
-        gamma = 43, log_gamma = 44,
+        gamma = 43, log_gamma = 44, acot = 45, asinh = 46, acosh = 47, atanh = 48,
+        count,
     };
 
     struct Instruction {
@@ -53,7 +54,7 @@ public:
 
         for (unsigned i = 0; i < length; ++i) {
             const auto [raw, argument] = input[i];
-            if (!(raw >= 0 && raw <= static_cast<unsigned>(Op::log_gamma)) ||
+            if (!(raw >= 0 && raw < static_cast<unsigned>(Op::count)) ||
                 __builtin_floor(raw) != raw) return false;
             const auto op = static_cast<Op>(static_cast<unsigned>(raw));
             if (!complex && op >= Op::imaginary && op <= Op::conjugate) return false;
@@ -178,6 +179,10 @@ private:
             case asin:     return db / __builtin_sqrt(1 - b*b);
             case acos:     return -db / __builtin_sqrt(1 - b*b);
             case atan:     return db / (1 + b*b);
+            case acot:     return -db / (1 + b*b);
+            case asinh:    return db / cx::Complex{1,b}.magnitude();
+            case acosh:    return db / __builtin_sqrt(b - 1) / __builtin_sqrt(b + 1);
+            case atanh:    return db / ((1 - b) * (1 + b));
             case floor: case ceil: return b == value ? invalid : 0;
             case round:    return b == value - .5 ? invalid : 0;
             case sign:     return b == 0 ? invalid : 0;
@@ -332,6 +337,10 @@ private:
                 case asin:     top = math::asin(operand); break;
                 case acos:     top = math::acos(operand); break;
                 case atan:     top = math::atan(operand); break;
+                case acot:     top = math::atan2(1, operand); break;
+                case asinh:    top = math::asinh(operand); break;
+                case acosh:    top = math::acosh(operand); break;
+                case atanh:    top = math::atanh(operand); break;
                 case floor:    top = __builtin_floor(operand); break;
                 case ceil:     top = __builtin_ceil(operand); break;
                 case round:    top = __builtin_floor(operand + 0.5); break;

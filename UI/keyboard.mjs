@@ -1,9 +1,11 @@
 import { icon } from 'icons';
+import { trigNames } from 'expression';
 
 // Buttons change the same text selection as the physical keyboard.
 export function setupKeyboard(resolveField, nextRow, addOperation) {
   const keys = document.querySelector('#keys');
   const toggle = document.querySelector('#toggle-keys');
+  const switchLayout = document.querySelector('#toggle-trig');
   let axis = 'x';
   const labels = {
     backspace: 'Стереть', left: 'Влево', right: 'Вправо', enter: 'Новая строка', 'aₙ': 'Нижний индекс',
@@ -17,7 +19,7 @@ export function setupKeyboard(resolveField, nextRow, addOperation) {
     '(', ')', '1', '2', '3', '−',
     'left', 'right', '0', '.', '+', 'enter',
   ];
-  function press(key) {
+  function press(key, wrap = false) {
     const input = resolveField();
     if (!input) return;
     input.focus();
@@ -37,7 +39,7 @@ export function setupKeyboard(resolveField, nextRow, addOperation) {
         a = Math.max(0, a-1);
       }
       insert = '';
-    } else if (['sin','cos','tan','ln','gamma','√','('].includes(key)) {
+    } else if (wrap || ['sin','cos','tan','ln','gamma','√','('].includes(key)) {
       const prefix = key === '(' ? '' : key === '√' ? 'sqrt' : key;
       insert = prefix + '(' + selected + ')';
       jump = selected ? 0 : 1;
@@ -75,14 +77,38 @@ export function setupKeyboard(resolveField, nextRow, addOperation) {
     button.onclick = () => press(['b','c','x','y'].includes(key) ? button.textContent : key);
     keys.append(button);
   }
+  const trig = document.createElement('div');
+  trig.id = 'trig-keys';
+  trig.hidden = true;
+  for (const base of trigNames) {
+    for (const name of [base, 'a'+base, base+'h', 'a'+base+'h']) {
+      const button = document.createElement('button');
+      button.textContent = name;
+      button.onmousedown = e => e.preventDefault();
+      button.onclick = () => {
+        setTrig(false);
+        press(name, true);
+      };
+      trig.append(button);
+    }
+  }
+  keys.append(trig);
+  function setTrig(show) {
+    trig.hidden = !show;
+    switchLayout.textContent = show ? '123 · Основная' : 'Тригонометрия';
+    keys.scrollTop = 0;
+  }
+  switchLayout.onmousedown = e => e.preventDefault();
+  switchLayout.onclick = () => setTrig(trig.hidden);
   function toggleKeys(show) {
     keys.hidden = !show;
+    switchLayout.hidden = !show;
+    setTrig(false);
     toggle.setAttribute('aria-expanded', show);
     // Keep the system keyboard out of the way, including for newly added rows.
     const template = document.querySelector('#row').content.querySelector('.rhs input');
     template.inputMode = show ? 'none' : 'text';
     for (const input of document.querySelectorAll('.rhs input')) input.inputMode = template.inputMode;
-    if (show) keys.scrollTop = 0;
     const active = document.querySelector('.rhs input:focus');
     active?.scrollIntoView({ block: 'nearest' });
   }

@@ -1,4 +1,4 @@
-import { normalize, draftFormula } from 'expression';
+import { normalize, draftFormula, isBuiltin } from 'expression';
 import { attachEditor, refreshSelection } from 'editor';
 
 // Native MathML keeps the standalone build independent of font and script CDNs.
@@ -84,7 +84,7 @@ function content({ token, left, arg, second, separator, binder, body, prime, at,
     case '*': case '': {
       const result = row(render(left));
       if (token) result.append(mark(op('⋅'), at));
-      else if (/^(sin|cos|tan|cot|ln|log|exp|acos|asin|atan|round|sign|gamma|fact)/.test(arg.token)) result.append(space());
+      else if (isBuiltin(arg.token)) result.append(space());
       result.append(render(arg));
       return result;
     }

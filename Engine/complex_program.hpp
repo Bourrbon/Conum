@@ -112,6 +112,10 @@ inline auto Program::run_complex(unsigned start, unsigned end, Complex z, unsign
             case asin:      v = cx::arcsine(b); break;
             case acos:      v = cx::pi*.5 - cx::arcsine(b); break;
             case atan:      v = cx::arctangent(b); break;
+            case acot:      v = cx::arccotangent(b); break;
+            case asinh:     v = cx::arsinh(b); break;
+            case acosh:     v = cx::arcosh(b); break;
+            case atanh:     v = cx::artanh(b); break;
             case sinh:      v = -cx::unit*cx::sine(cx::unit*b); break;
             case cosh:      v = cx::cosine(cx::unit*b); break;
             case tanh:      v = -cx::unit*cx::tangent(cx::unit*b); break;
@@ -152,6 +156,10 @@ inline auto Program::run_complex(unsigned start, unsigned end, Complex z, unsign
                 case asin: d = db/cx::root(1-b*b); break;
                 case acos: d = -db/cx::root(1-b*b); break;
                 case atan: d = db/(1+b*b); break;
+                case acot: d = -db/(1+b*b); break;
+                case asinh: d = db/cx::root(1+b*b); break;
+                case acosh: d = db/(cx::root(b-1)*cx::root(b+1)); break;
+                case atanh: d = db/((1-b)*(1+b)); break;
                 case sinh: d = cx::cosine(cx::unit*b)*db; break;
                 case cosh: d = -cx::unit*cx::sine(cx::unit*b)*db; break;
                 case tanh: d = (1-v*v)*db; break;

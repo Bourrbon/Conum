@@ -5,10 +5,28 @@ const functions = {
   sin: 8, cos: 9, tan: 10, sqrt: 11, abs: 12, ln: 13, log: 14, exp: 15,
   asin: 16, acos: 17, atan: 18, floor: 19, ceil: 20, round: 21, sign: 22,
   sinh: 23, cosh: 24, tanh: 25, cot: 26, log2: 27, gamma, fact: gamma, factorial: gamma,
+  acot: 45, asinh: 46, acosh: 47, atanh: 48,
 };
+// Reuse the existing division and chain rules. For example, sech(x) is
+// 1/cosh(x), whereas asech(x) is acosh(1/x). Keep the original display token.
+for (const [name, base] of Object.entries({ sec:'cos', csc:'sin', sech:'cosh', csch:'sinh', coth:'tanh' })) {
+  functions[name] = { reciprocalOf: functions[base] };
+  functions['a' + name] = { atReciprocal: functions['a' + base] };
+}
+export const trigNames = ['sin', 'cos', 'tan', 'cot', 'sec', 'csc'];
+for (const name of trigNames) {
+  functions['arc' + name] = functions['a' + name];
+  functions['ar' + name + 'h'] = functions['arc' + name + 'h'] = functions['a' + name + 'h'];
+}
+// Require a delimiter after short names so products such as chx still work.
+const shortNames = { sh:'sinh', ch:'cosh', th:'tanh', cth:'coth',
+  arsh:'asinh', arch:'acosh', arth:'atanh', arcth:'acoth' };
+for (const [alias, name] of Object.entries(shortNames)) functions[alias] = functions[name];
+export const isBuiltin = token => Object.hasOwn(complexFunctions, token);
 const constants = { pi: Math.PI, e: Math.E };
 const precedence = { '+': 1, '-': 1, '*': 2, '/': 2, '^': 4 };
-const names = [...Object.keys(functions), 'pi', 'inf', 'infinity'].sort((a,b) => b.length-a.length);
+const names = [...Object.keys(functions), 'pi', 'inf', 'infinity'].sort((a,b) => b.length-a.length)
+  .map(name => Object.hasOwn(shortNames, name) ? name + '(?=\\s|\\()' : name);
 const identifier = /^[a-z](?:_(?:\d+|[a-z]\d*))?$/;
 const literal = /^[+-]?\s*(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/;
 const functionHead = /^([a-z](?:_(?:\d+|[a-z]\d*))?)\s*\(\s*(x(?:\s*;\s*y)?|y|z)\s*\)\s*=/;
@@ -39,7 +57,7 @@ function separators(text) {
 }
 
 const aliases = { '−':'-', '–':'-', '—':'-', '·':'*', '⋅':'*', '×':'*', '÷':'/', '**':'^',
-  '²':'^2', '³':'^3', 'π':'pi', '∞':'inf', '√':'sqrt', 'х':'x', 'у':'y', ctg:'cot', tg:'tan', '∫':'int',
+  '²':'^2', '³':'^3', 'π':'pi', '∞':'inf', '√':'sqrt', 'х':'x', 'у':'y', arctg:'arctan', ctg:'cot', tg:'tan', '∫':'int',
   integral:'int', '∑':'sum', 'σ':'sum', 'γ':'gamma', 'ₙ':'_n', '<=':'≤', '′':"'", '’':"'" };
 
 // For the editor, map boundaries in normalized tokens back to UTF-16 offsets
@@ -48,7 +66,7 @@ export function normalize(source, offsets) {
   const raw = source.trim().toLowerCase();
   const start = source.length - source.trimStart().length;
   let prev = 0;
-  const text = raw.replace(/[−–—·⋅×÷²³π∞√ху∫∑σγₙ′’]|\*\*|ctg|tg|integral(?=\s*\()|d\s*\/\s*d[xyz](?=\s*\()|<=|_\{(?:\d+|[a-z]\d*)\}|[₀-₉]+/g,
+  const text = raw.replace(/[−–—·⋅×÷²³π∞√ху∫∑σγₙ′’]|\*\*|arctg|ctg|tg|integral(?=\s*\()|d\s*\/\s*d[xyz](?=\s*\()|<=|_\{(?:\d+|[a-z]\d*)\}|[₀-₉]+/g,
     (part, at) => {
       const replacement = aliases[part] ?? (part[0] === 'd' ? 'd/d' + part.at(-1) :
         part[0] === '_' ? '_' + part.slice(2, -1) : '_' + [...part].map(c => subdigits.indexOf(c)).join(''));
@@ -655,6 +673,14 @@ function encode(root, bindings, { integrals = [], cache = [] } = {}, evaluate, t
         args[coordinates[axis]] = part;
       }
       return inline(code, binding.code, args);
+    }
+    if (node.op.reciprocalOf || node.op.atReciprocal) {
+      emit(code, 0, 1);
+      visit(node.arg, code);
+      if (node.op.reciprocalOf) emit(code, node.op.reciprocalOf);
+      emit(code, binary['/']);
+      if (node.op.atReciprocal) emit(code, node.op.atReciprocal);
+      return;
     }
     if (node.left) visit(node.left, code);
     const start = code.length;

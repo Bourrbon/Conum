@@ -274,7 +274,10 @@ h1 { font-size: 18px; font-weight: 600; letter-spacing: -.3px; }
   display: flex; flex-direction: column; flex: none; max-height: max(40px, 100% - 135px);
   background: var(--keyboard); border-top: 1px solid var(--line); user-select: none;
 }
-#toggle-keys { justify-content: flex-start; padding-left: 21px; height: 50px; font-size: 14px; color: var(--secondary); font-weight: 500; }
+.keyboard-header { display: flex; flex: none; align-items: center; padding-right: 12px; }
+#toggle-keys { flex: 1; justify-content: flex-start; padding-left: 21px; height: 50px; font-size: 14px; color: var(--secondary); font-weight: 500; }
+#toggle-trig { padding: 0 9px; height: 32px; color: var(--accent); background: var(--pale); font-size: 14px; font-weight: 500; }
+#toggle-trig:hover { background: var(--pale-hover); }
 #toggle-keys:hover { color: var(--accent); }
 #toggle-keys .keyboard { width: 21px; height: 21px; }
 #toggle-keys[aria-expanded=false] .chevron-down { transform: rotate(180deg); }
@@ -287,6 +290,9 @@ h1 { font-size: 18px; font-weight: 600; letter-spacing: -.3px; }
   border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 1px 2px #17274b08;
 }
 #keys button.math { font: 19px/1 var(--math); }
+#keys:has(#trig-keys:not([hidden])) > button { display: none; }
+#trig-keys { display: grid; grid-column: 1 / -1; grid-template-columns: repeat(4, minmax(0,1fr)); gap: inherit; }
+#trig-keys button:nth-child(4n+2), #trig-keys button:nth-child(4n) { background: var(--function-key); }
 #keys #add-integral { font-size: 24px; }
 #keys #add-derivative { font-size: 17px; font-style: italic; }
 #keys .op, #keys .fn { background: var(--function-key); }
