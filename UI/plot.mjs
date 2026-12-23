@@ -159,6 +159,19 @@ export function createPlot(kernel, readCurves, save) {
     const { sx, sy } = view();
     updateCamera(camera.x - dx / sx, camera.y + dy / sy);
   }
+  function panGround(dx, dy) {
+    const v = projection(view(), activeOrbit);
+    // Invert the projection on XY. Near an edge-on view, smoothly limit
+    // depth travel as the vertical component of the plane disappears.
+    const vertical = dy / Math.max(.04, v.depth[2] ** 2);
+    for (let i=0; i<2; i++) {
+      const shift = (vertical*v.up[i] - dx*v.right[i]) * v.radii[i]/v.scale;
+      const limit = v.logs[i] ? 300 : 1e8;
+      activeOrbit.focus[i] = clamp(activeOrbit.focus[i]+shift, -limit, limit);
+    }
+    redraw();
+    save();
+  }
   function home() {
     if (!spatial) Object.assign(camera, initialCamera(), { zoomY: 1 });
     else Object.assign(activeOrbit, initialOrbit(), { zoomY: 1, zoomZ: 1 });
@@ -292,11 +305,13 @@ export function createPlot(kernel, readCurves, save) {
     plot.focus({ preventScroll: true });
   }, { passive: false });
   plot.addEventListener('pointerdown', e => {
-    if (e.target !== plot || e.button !== 0 || pointers.size === 2) return;
+    const middle = spatial && e.pointerType === 'mouse' && e.button === 1;
+    if (e.target !== plot || (e.button !== 0 && !middle) || pointers.size === 2) return;
+    if (middle) e.preventDefault();
     plot.setPointerCapture(e.pointerId);
     const p = position(e);
     pointers.set(e.pointerId, p);
-    moved = pointers.size > 1;
+    moved = middle || pointers.size > 1;
     clearAxis();
     if (e.shiftKey && !moved) showAxis(p,axisAt(p));
     probe.hidden = true;
@@ -314,7 +329,10 @@ export function createPlot(kernel, readCurves, save) {
     }
     if (!moved && Math.hypot(p.x-last.x, p.y-last.y) < 3) return;
     moved = true;
-    if (pointers.size === 2) {
+    if (spatial && e.pointerType === 'mouse' && (e.buttons & 4)) {
+      clearAxis();
+      panGround(p.x-last.x, p.y-last.y);
+    } else if (pointers.size === 2) {
       const other = [...pointers.values()].find(pt => pt !== last);
       const d1 = Math.hypot(last.x-other.x, last.y-other.y);
       const d2 = Math.hypot(p.x-other.x, p.y-other.y);
@@ -347,6 +365,9 @@ export function createPlot(kernel, readCurves, save) {
   plot.addEventListener('pointerup', release);
   plot.addEventListener('pointercancel', release);
   plot.addEventListener('lostpointercapture', release);
+  plot.addEventListener('auxclick', e => {
+    if (spatial && e.target === plot && e.button === 1) e.preventDefault();
+  });
   plot.addEventListener('pointerleave', e => {
     hover = undefined;
     if (!pointers.size) clearAxis();

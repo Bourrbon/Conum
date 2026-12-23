@@ -45,12 +45,12 @@ export function projection({ width, height, dpr, complex = false, realImag = fal
   logX = false, logY = false, logZ = false }, { yaw, pitch, zoom, zoomY = zoom, zoomZ = zoom, focus = [0,0,0] }) {
   const c = Math.cos(yaw), s = Math.sin(yaw), u = Math.cos(pitch), v = Math.sin(pitch);
   const right = [c,s,0], up = [-s*v,c*v,u], depth = [s*u,-c*u,v];
-  // Fit the projected cube, including at a pole or along an edge.
   const padding = Math.min(20, width*.045, height*.045);
   const legendRoom = complex && width < 680 && width >= 251 && height >= 155 ? 30 : 0;
   const centerY = (height-legendRoom)/2;
-  const span = basis => 2*basis.reduce((sum,n) => sum + Math.abs(n), 0);
-  const scale = Math.min((width-2*padding)/span(right), (height-legendRoom-2*padding)/span(up));
+  // With no camera roll, the widest view spans a face diagonal. The tallest
+  // spans the cube diagonal. Fitting these once per viewport keeps rotation at a fixed scale.
+  const scale = Math.min((width-2*padding)/(2*Math.SQRT2), (height-legendRoom-2*padding)/(2*Math.sqrt(3)));
   const logs = [logX, logY, logZ];
   const radii = [zoom, zoomY, zoomZ].map((z,i) => logs[i] ? Math.min(290, 2/z) : 5/z);
   const centers = [...focus];
