@@ -1,0 +1,114 @@
+import { initialCamera, defaultSettings } from 'plot';
+import { initialOrbit } from 'space';
+import { compile } from 'expression';
+
+export const palette = ['#3365f6', '#ee5058', '#00a480', '#9252db', '#ef8b22', '#27354f'];
+export const weights = [1.75, 2.8, 4.5];
+export const lineTypes = ['solid', 'dashed', 'dotted'];
+export const limit = 48;
+export const storageKey = 'axiom.graph.v1';
+
+export function makeRow(index, source = '') {
+  return { source, visible: true, color: palette[index % palette.length], width: weights[1], lineType: 'solid' };
+}
+
+export function project(demo = false) {
+  const sources = demo ? ['2sin(x)', '0.25x^2 - 2', '-0.5x + 1'] : [''];
+  return {
+    version: 2, title: 'Новый график',
+    rows: sources.map((source, i) => makeRow(i, source)),
+    settings: defaultSettings(), camera: initialCamera(), mode: '2d', orbit: initialOrbit(),
+  };
+}
+
+export function validBounds({ min, max, step }) {
+  const span = max - min;
+  return [min, max, step, span].every(Number.isFinite) && min < max &&
+    step > 0 && step <= span && span / step <= Number.MAX_SAFE_INTEGER;
+}
+
+function migrate(source) {
+  // In v1 a bare constant meant a horizontal line. Keep it visible.
+  if (!source.trim() || source.includes('=')) return source;
+  try {
+    const code = compile(source);
+    if (!code.some((op, i) => i % 2 === 0 && (op === 1 || op === 28)))
+      return 'y=' + source.trim();
+  } catch { /* Leave incomplete input editable. */ }
+  return source;
+}
+
+export function parseProject(text) {
+  const value = JSON.parse(text);
+  function check(test) { if (!test) throw Error('Некорректный файл проекта'); }
+  check([1, 2].includes(value?.version) && Array.isArray(value.rows) && value.rows.length <= limit);
+  check(typeof value.title === 'string' && value.title.trim() && value.title.length <= 60);
+  const state = project();
+  state.title = value.title.trim();
+  state.rows = value.rows.map(({ source, visible, color, width, lineType = 'solid', transparency = 0,
+    phase = true, imaginaryColor = true, slider, integrals }) => {
+    check(typeof source === 'string' && source.length <= 512 && typeof visible === 'boolean');
+    check(typeof color === 'string' && /^#[0-9a-f]{6}$/i.test(color));
+    check(weights.includes(width) && lineTypes.includes(lineType));
+    check(Number.isInteger(transparency) && transparency >= 0 && transparency <= 100);
+    check(typeof phase === 'boolean' && typeof imaginaryColor === 'boolean');
+    const row = { source: value.version === 1 ? migrate(source) : source, visible,
+      color: color.toLowerCase(), width, lineType };
+    if (transparency) row.transparency = transparency;
+    if (!phase) row.phase = false;
+    if (!imaginaryColor) row.imaginaryColor = false;
+    if (value.version === 2 && integrals !== undefined) {
+      check(Array.isArray(integrals) && integrals.length <= 64);
+      row.integrals = integrals.map(item => {
+        if (item === null) return null;
+        const { method, intervals, tolerance } = item;
+        check(['midpoint', 'trapezoid', 'simpson', 'kronrod'].includes(method));
+        // Preserve incomplete edits so undo and reloading also work mid-entry.
+        check([intervals, tolerance].every(v => typeof v === 'string' && v.length <= 16));
+        return { method, intervals, tolerance };
+      });
+    }
+    if (value.version === 2 && slider !== undefined) {
+      check(slider && validBounds(slider));
+      row.slider = { min: slider.min, max: slider.max, step: slider.step };
+      if (slider.hidden === true) row.slider.hidden = true;
+    }
+    return row;
+  });
+  const { x, y, zoom } = value.camera;
+  check([x,y,zoom].every(Number.isFinite) && Math.abs(x) <= 1e8 && Math.abs(y) <= 1e8 &&
+        zoom >= 1e-4 && zoom <= 1e5);
+  state.camera = { x, y, zoom };
+  function readZoom(source, target, key) {
+    const n = source[key];
+    if (n === undefined) return;
+    check(Number.isFinite(n) && n >= 1e-4 && n <= 1e5);
+    target[key] = n;
+  }
+  readZoom(value.camera, state.camera, 'zoomY');
+  if (value.mode !== undefined) {
+    check(['2d','3d','complex'].includes(value.mode));
+    state.mode = value.mode;
+  }
+  if (value.realImag !== undefined) {
+    check(typeof value.realImag === 'boolean');
+    state.realImag = value.realImag;
+  }
+  for (const key of ['orbit','reOrbit']) {
+    if (value[key] === undefined) continue;
+    const { yaw, pitch, zoom } = value[key];
+    check([yaw,pitch,zoom].every(Number.isFinite) && Math.abs(yaw) <= 2*Math.PI &&
+      Math.abs(pitch) <= 1.56 && zoom >= 1e-4 && zoom <= 1e5);
+    state[key] = { yaw, pitch, zoom };
+    readZoom(value[key], state[key], 'zoomY');
+    readZoom(value[key], state[key], 'zoomZ');
+  }
+  for (const key of Object.keys(state.settings)) {
+    if (key.startsWith('log') && value.settings[key] === undefined) continue;
+    check(typeof value.settings[key] === 'boolean');
+    state.settings[key] = value.settings[key];
+  }
+  if (state.settings.logX) check(Math.abs(x) <= 300);
+  if (state.settings.logY) check(Math.abs(y) <= 300);
+  return state;
+}

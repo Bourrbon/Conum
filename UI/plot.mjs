@@ -1,0 +1,467 @@
+import { grid, labels, formatNumber, formatComplex, formatAxis, axisValue, axisPosition } from 'grid';
+import { createRenderer, exportCurves, strokeSegments } from 'renderer';
+import { icon } from 'icons';
+import { initialOrbit, createSpace, nearestAxis } from 'space';
+
+const clamp = (n, low, high) => Math.min(high, Math.max(low, n));
+export const initialCamera = () => ({ x: 0, y: 0, zoom: 1 });
+export const defaultSettings = () => ({ grid: true, minor: true, axes: true, labels: true, probe: true,
+  logX: false, logY: false, logZ: false });
+
+const xAt = (v, px) => axisValue((px - v.ox) / v.sx, v.logX);
+const yAt = (v, py) => axisValue((v.oy - py) / v.sy, v.logY);
+const zooms = cam => [cam.zoom, cam.zoomY ?? cam.zoom, cam.zoomZ ?? cam.zoom];
+
+export function createPlot(kernel, readCurves, save) {
+  const plot = document.querySelector('#plot');
+  const gridCanvas = document.querySelector('#grid');
+  const gridContext = gridCanvas.getContext('2d');
+  const labelCanvas = document.querySelector('#labels');
+  const labelContext = labelCanvas.getContext('2d');
+  const probe = document.querySelector('#probe');
+  const output = probe.querySelector('output');
+  const fullscreen = document.querySelector('#fullscreen');
+  const camera = initialCamera();
+  const orbit = initialOrbit(), reOrbit = initialOrbit();
+  let activeOrbit = orbit;
+  const surfaceHost = document.querySelector('#surfaces');
+  const planeLabel = plot.getAttribute('aria-label');
+  let spatial = false, complex = false, space;
+  const settings = defaultSettings();
+  const pointers = new Map();
+  const samples = new WeakMap();
+  let colors, frame = 0, gridKey = '', moved = false;
+  const renderer = createRenderer(document.querySelector('#curves'), () => redraw());
+
+  function view() {
+    const width = Math.max(1, plot.clientWidth);
+    const height = Math.max(1, plot.clientHeight);
+    const base = Math.min(width / (width < 560 ? 10 : 15), height / 10.5);
+    const { logX, logY, logZ } = settings;
+    const [zx,zy] = zooms(camera);
+    const sx = logX ? Math.max(width/600, base*zx*2.5) : base*zx;
+    const sy = logY ? Math.max(height/600, base*zy*2.5) : base*zy;
+    const dpr = Math.min(window.devicePixelRatio || 1, 3, 8192 / Math.max(width, height));
+    return { width, height, dpr, sx, sy, logX, logY, logZ, complex, realImag: activeOrbit === reOrbit,
+      ox: width / 2 - camera.x * sx, oy: height / 2 + camera.y * sy };
+  }
+  function sample(curve, v) {
+    if (!curve.implicit && !curve.report) return kernel.sample(curve.code, v);
+    // Keep an owned copy for hit testing, export and unrelated slider changes.
+    const saved = samples.get(curve.code);
+    if (saved && ['width','height','sx','sy','ox','oy','logX','logY'].every(k => v[k] === saved.view[k])) {
+      curve.report?.(saved.ms, saved.error, saved.count);
+      return saved.segments;
+    }
+    const start = performance.now();
+    let segments, error;
+    try {
+      segments = kernel.sample(curve.code, v, curve.implicit);
+    } catch (err) {
+      if (!curve.report || !(err instanceof RangeError)) throw err;
+      error = err.message;
+      segments = new Float32Array();
+    }
+    const ms = performance.now() - start;
+    const count = kernel.integrationCount();
+    curve.report?.(ms, error, count);
+    segments = segments.slice();
+    samples.set(curve.code, { view: v, segments, ms, error, count });
+    return segments;
+  }
+  function drawIntervals(ctx, v, bands) {
+    ctx.save();
+    ctx.setTransform(v.dpr, 0, 0, v.dpr, 0, 0);
+    for (const band of bands) {
+      const { interval: [a, b], color } = band;
+      if (a > b || (v.logX && b <= 0)) continue;
+      const left = v.ox + axisPosition(v.logX ? Math.max(0,a) : a, v.logX)*v.sx;
+      const right = v.ox + axisPosition(b, v.logX)*v.sx;
+      if (left > v.width || right < 0) continue;
+      ctx.fillStyle = color;
+      ctx.globalAlpha = .11;
+      ctx.fillRect(Math.max(0, left), 0, Math.min(v.width, right) - Math.max(0, left), v.height);
+      ctx.globalAlpha = .85;
+      for (const px of [left, right]) {
+        if (px >= -3 && px <= v.width + 3) strokeSegments(ctx, [px, 0, px, v.height], band);
+      }
+    }
+    ctx.restore();
+  }
+  function draw() {
+    frame = 0;
+    const v = view();
+    const curves = readCurves();
+    if (spatial) {
+      const w = Math.round(v.width*v.dpr), h = Math.round(v.height*v.dpr);
+      if (gridCanvas.width !== w) gridCanvas.width = w;
+      if (gridCanvas.height !== h) gridCanvas.height = h;
+      space.draw(gridContext, v, activeOrbit, settings, colors, curves);
+      return;
+    }
+    const bands = curves.filter(c => c.interval);
+    const key = JSON.stringify([v, settings, bands]);
+    if (gridKey !== key) {
+      gridKey = key;
+      const w = Math.round(v.width * v.dpr), h = Math.round(v.height * v.dpr);
+      for (const canvas of [gridCanvas, labelCanvas]) {
+        if (canvas.width !== w) canvas.width = w;
+        if (canvas.height !== h) canvas.height = h;
+      }
+      grid(gridContext, v, settings, colors);
+      drawIntervals(gridContext, v, bands);
+      labelContext.clearRect(0, 0, w, h);
+      labels(labelContext, v, settings, colors);
+    }
+    renderer.render(v, curves.filter(c => !c.interval), sample);
+  }
+  function redraw() {
+    probe.hidden = true;
+    if (!frame) frame = requestAnimationFrame(draw);
+  }
+  function updateCamera(x, y) {
+    const limitX = settings.logX ? 300 : 1e8, limitY = settings.logY ? 300 : 1e8;
+    camera.x = clamp(x, -limitX, limitX);
+    camera.y = clamp(y, -limitY, limitY);
+    redraw();
+    save();
+  }
+  function zoomBy(factor, point, axis) {
+    const cam = spatial ? activeOrbit : camera;
+    const before = view();
+    const logs = [settings.logX, settings.logY, settings.logZ];
+    const next = zooms(cam).map((z,i) => axis === undefined || axis === i
+      ? clamp(z*factor, logs[i] ? .01 : 1e-4, 1e5) : z);
+    cam.zoom = next[0];
+    cam.zoomY = next[1];
+    if (spatial) {
+      cam.zoomZ = next[2];
+      redraw();
+      save();
+      return;
+    }
+    const after = view();
+    const dx = (point?.x ?? before.width/2) - before.width/2;
+    const dy = (point?.y ?? before.height/2) - before.height/2;
+    updateCamera(camera.x + dx*(1/before.sx - 1/after.sx), camera.y - dy*(1/before.sy - 1/after.sy));
+  }
+  function pan(dx, dy) {
+    if (spatial) {
+      activeOrbit.yaw = (activeOrbit.yaw - dx*.009) % (2*Math.PI);
+      activeOrbit.pitch = clamp(activeOrbit.pitch + dy*.009,-1.56,1.56);
+      redraw();
+      save();
+      return;
+    }
+    const { sx, sy } = view();
+    updateCamera(camera.x - dx / sx, camera.y + dy / sy);
+  }
+  function home() {
+    if (!spatial) Object.assign(camera, initialCamera(), { zoomY: 1 });
+    else Object.assign(activeOrbit, initialOrbit(), { zoomY: 1, zoomZ: 1 });
+    redraw();
+    save();
+  }
+
+  function nearestContour(curve, v, p, radius) {
+    const data = sample(curve, v);
+    let best = radius ** 2, point;
+    for (let i = 0; i < data.length; i += 4) {
+      const x = data[i], y = data[i+1], dx = data[i+2] - x, dy = data[i+3] - y;
+      const t = clamp(((p.x - x)*dx + (p.y - y)*dy) / (dx*dx + dy*dy || 1), 0, 1);
+      const px = x + t*dx, py = y + t*dy;
+      const d = (p.x - px)**2 + (p.y - py)**2;
+      if (d < best) { best = d; point = { px, py }; }
+    }
+    if (!point) return;
+    // Project the chord estimate back onto F=0 along the local normal.
+    // Work in pixels so the normal accounts for both local axis scales.
+    const f = (x, y) => kernel.evaluate(curve.code, xAt(v,x), yAt(v,y));
+    const h = 0.01;
+    let { px: x, py: y } = point;
+    for (let i = 0; i < 2; ++i) {
+      const dx = f(x+h,y) - f(x-h,y), dy = f(x,y+h) - f(x,y-h);
+      const step = 2*h*f(x,y) / (dx*dx + dy*dy);
+      if (!(Math.hypot(step*dx, step*dy) < 1)) break;
+      x -= step*dx;
+      y -= step*dy;
+    }
+    return { px: x, py: y };
+  }
+  function inspect(p, touch = false) {
+    probe.hidden = true;
+    if (!settings.probe) return;
+    const v = view();
+    if (spatial) {
+      const hit = space.pick(p);
+      if (hit) showProbe(hit, hit.coords, v, clamp(Math.ceil(Math.log10(Math.max(...zooms(activeOrbit))))+3, 3, 9));
+      return;
+    }
+    const x = xAt(v, p.x);
+    if (!Number.isFinite(x) || (v.logX && !x)) return;
+    let best = touch ? 30 : 13, match;
+    for (const curve of readCurves()) {
+      if (curve.interval) continue;
+      const hit = curve.implicit ? nearestContour(curve, v, p, best)
+        : { px: p.x, py: v.oy - axisPosition(kernel.evaluate(curve.code, x), v.logY)*v.sy };
+      if (!hit) continue;
+      const d = Math.hypot(hit.px - p.x, hit.py - p.y);
+      if (d < best && hit.py >= 0 && hit.py <= v.height && hit.px >= 0 && hit.px <= v.width) {
+        best = d;
+        match = { ...hit, color: curve.color };
+      }
+    }
+    if (!match) return;
+    const digits = clamp(Math.ceil(Math.log10(Math.max(v.sx,v.sy))) + 1, 3, 10);
+    const mx = xAt(v,match.px), my = yAt(v,match.py);
+    showProbe(match, [mx, my], v, digits);
+  }
+  function showProbe(match, coords, v, digits) {
+    const logs = [v.logX, v.logY, v.logZ];
+    const format = n => formatAxis(n, digits, logs.some(Boolean) && n !== 0);
+    if (match.value) {
+      const { re, im, modulus, angle } = match.value;
+      const arg = Number.isFinite(angle) ? formatNumber(angle, 4) + ' рад' : 'не определён';
+      output.textContent = v.realImag ? 'z = ' + formatComplex(coords[0], coords[1], format) +
+        '\nRe f(z) = ' + format(re) + '\nIm f(z) = ' + format(im) :
+        'z = ' + formatComplex(coords[0], coords[1], format) +
+        '\nf(z) = ' + formatComplex(re, im, format) + '\n|f(z)| = ' + format(modulus) + '\narg f(z) ' +
+        (Number.isFinite(angle) ? '= ' : '') + arg;
+    } else output.textContent = '(' + coords.map((n,i) => formatAxis(n,digits,logs[i])).join(', ') + ')';
+    probe.hidden = false;
+    probe.style.setProperty('--curve', match.color);
+    probe.style.left = match.px + 'px';
+    probe.style.top = match.py + 'px';
+    const width = output.offsetWidth, height = output.offsetHeight;
+    output.style.left = clamp(match.px - width/2, 6, v.width - width - 6) - match.px + 'px';
+    output.style.top = (match.py < height + 24 ? 15 : -height - 15) + 'px';
+  }
+  function position(event) {
+    const rect = plot.getBoundingClientRect();
+    return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+  }
+  const hint = plot.querySelector('#axis-hint');
+  let hover, drag;
+  function axisAt(p, delta) {
+    const v = view();
+    if (spatial) return nearestAxis(v, activeOrbit, p);
+    const anchor = { x: v.ox >= 0 && v.ox <= v.width ? v.ox : v.width/2,
+      y: v.oy >= 0 && v.oy <= v.height ? v.oy : v.height/2 };
+    const x = p.x-anchor.x, y = p.y-anchor.y;
+    // Near a scale grab it directly. Elsewhere follow the initial gesture.
+    const horizontal = delta && (Math.min(Math.abs(x),Math.abs(y)) > 20 || Math.hypot(x,y) < 24)
+      ? Math.abs(delta.x) >= Math.abs(delta.y) : Math.abs(x) >= Math.abs(y);
+    return horizontal ? { axis: 0, name: 'X', dx: p.x < anchor.x-12 ? -1 : 1, dy: 0, anchor }
+      : { axis: 1, name: 'Y', dx: 0, dy: p.y > anchor.y+12 ? 1 : -1, anchor };
+  }
+  function showAxis(p, target) {
+    if (!target && hint.hidden) return;
+    hint.hidden = !target;
+    if (!target) {
+      plot.style.cursor = '';
+      return;
+    }
+    probe.hidden = true;
+    const { dx, dy, name } = target;
+    plot.style.cursor = Math.abs(dx)<.38 ? 'ns-resize' : Math.abs(dy)<.38 ? 'ew-resize' :
+      dx*dy > 0 ? 'nwse-resize' : 'nesw-resize';
+    hint.textContent = 'Масштаб · ' + name;
+    hint.style.left = clamp(p.x+15, 5, plot.clientWidth-hint.offsetWidth-5)+'px';
+    hint.style.top = clamp(p.y-40, 5, plot.clientHeight-hint.offsetHeight-5)+'px';
+  }
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Shift' && hover && !e.repeat && !pointers.size) showAxis(hover,axisAt(hover));
+  });
+  function clearAxis() {
+    drag = undefined;
+    showAxis();
+  }
+  document.addEventListener('keyup', e => { if (e.key === 'Shift') clearAxis(); });
+  window.addEventListener('blur', clearAxis);
+  plot.addEventListener('wheel', e => {
+    e.preventDefault();
+    const p = position(e);
+    const target = e.shiftKey ? axisAt(p) : undefined;
+    showAxis(p,target);
+    // Shift+wheel may arrive as horizontal scrolling on Windows.
+    const delta = (e.deltaY || e.deltaX) * (e.deltaMode === 1 ? 18 : 1);
+    zoomBy(Math.exp(clamp(-delta * .0018, -.65, .65)), p, target?.axis);
+    plot.focus({ preventScroll: true });
+  }, { passive: false });
+  plot.addEventListener('pointerdown', e => {
+    if (e.target !== plot || e.button !== 0 || pointers.size === 2) return;
+    plot.setPointerCapture(e.pointerId);
+    const p = position(e);
+    pointers.set(e.pointerId, p);
+    moved = pointers.size > 1;
+    clearAxis();
+    if (e.shiftKey && !moved) showAxis(p,axisAt(p));
+    probe.hidden = true;
+  });
+  plot.addEventListener('pointermove', e => {
+    const p = position(e);
+    const last = pointers.get(e.pointerId);
+    if (!last) {
+      hover = !pointers.size && e.pointerType !== 'touch' && e.target === plot ? p : undefined;
+      if (hover && e.shiftKey) return showAxis(p,axisAt(p));
+      clearAxis();
+      if (hover) inspect(p);
+      else probe.hidden = true;
+      return;
+    }
+    if (!moved && Math.hypot(p.x-last.x, p.y-last.y) < 3) return;
+    moved = true;
+    if (pointers.size === 2) {
+      const other = [...pointers.values()].find(pt => pt !== last);
+      const d1 = Math.hypot(last.x-other.x, last.y-other.y);
+      const d2 = Math.hypot(p.x-other.x, p.y-other.y);
+      if (d1 > 0 && d2 > 0) zoomBy(d2/d1, other);
+    } else if (e.shiftKey) {
+      const dx = p.x-last.x, dy = p.y-last.y;
+      drag ??= axisAt(last, { x: dx, y: dy });
+      showAxis(p,drag);
+      zoomBy(Math.exp((dx*drag.dx + dy*drag.dy)*.008), drag.anchor, drag.axis);
+    } else {
+      clearAxis();
+      pan(p.x-last.x, p.y-last.y);
+    }
+    pointers.set(e.pointerId, p);
+  });
+  function release(e) {
+    if (!pointers.delete(e.pointerId)) return;
+    clearAxis();
+    if (pointers.size || e.type !== 'pointerup') return;
+    const p = position(e);
+    hover = e.pointerType !== 'touch' && p.x >= 0 && p.x <= plot.clientWidth &&
+      p.y >= 0 && p.y <= plot.clientHeight ? p : undefined;
+    if (hover && e.shiftKey) showAxis(p,axisAt(p));
+    else if (!moved) inspect(p, true);
+  }
+  plot.addEventListener('pointerup', release);
+  plot.addEventListener('pointercancel', release);
+  plot.addEventListener('lostpointercapture', release);
+  plot.addEventListener('pointerleave', e => {
+    hover = undefined;
+    if (!pointers.size) clearAxis();
+    if (e.pointerType !== 'touch') probe.hidden = true;
+  });
+  plot.addEventListener('dblclick', e => { if (e.target === plot && !e.shiftKey) zoomBy(1.5, position(e)); });
+  document.querySelector('#zoom-in').onclick = () => zoomBy(1.35);
+  document.querySelector('#zoom-out').onclick = () => zoomBy(1/1.35);
+  document.querySelector('#home').onclick = home;
+  function setExpanded(on) {
+    document.body.classList.toggle('expanded', on);
+    fullscreen.innerHTML = icon(on ? 'shrink' : 'expand');
+    fullscreen.title = on ? 'Выйти из полноэкранного режима (Esc)' : 'На весь экран';
+    fullscreen.setAttribute('aria-label', fullscreen.title);
+  }
+  fullscreen.onclick = () => {
+    const expanded = !document.body.classList.contains('expanded');
+    setExpanded(expanded);
+    if (expanded) document.documentElement.requestFullscreen?.().catch(() => {});
+    else if (document.fullscreenElement) document.exitFullscreen();
+  };
+  document.addEventListener('fullscreenchange', () => setExpanded(!!document.fullscreenElement));
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && !document.fullscreenElement) setExpanded(false);
+  });
+  plot.addEventListener('keydown', e => {
+    if (e.target !== plot || e.ctrlKey || e.metaKey) return;
+    const actions = {
+      '+': () => zoomBy(1.35), '=': () => zoomBy(1.35), '-': () => zoomBy(1/1.35), '0': home,
+      ArrowUp: () => pan(0, 45), ArrowDown: () => pan(0, -45),
+      ArrowLeft: () => pan(45, 0), ArrowRight: () => pan(-45, 0),
+    };
+    if (Object.hasOwn(actions, e.key)) { e.preventDefault(); actions[e.key](); }
+  });
+
+  function syncSettings() {
+    document.querySelectorAll('[data-setting]').forEach(input => {
+      const key = input.dataset.setting;
+      input.checked = settings[key];
+      input.disabled = (key === 'minor' && !settings.grid) || (key === 'labels' && !settings.axes);
+    });
+  }
+  document.querySelector('#plot-settings').onchange = e => {
+    if (!e.target.dataset.setting) return;
+    const key = e.target.dataset.setting;
+    settings[key] = e.target.checked;
+    if (key === 'logX') camera.x = 0;
+    if (key === 'logY') camera.y = 0;
+    if (key.startsWith('log') && settings[key]) {
+      // Preserve the other axes when a very wide linear view switches to log.
+      for (const cam of [camera, orbit, reOrbit]) {
+        cam.zoomY ??= cam.zoom;
+        if (cam !== camera) cam.zoomZ ??= cam.zoom;
+        const field = key === 'logX' ? 'zoom' : 'zoom' + key.at(-1);
+        if (cam[field] < .01) cam[field] = .01;
+      }
+    }
+    syncSettings();
+    redraw();
+    save();
+  };
+  new ResizeObserver(redraw).observe(plot);
+  window.addEventListener('resize', redraw);
+  function setMode(mode, realImag) {
+    complex = mode === 'complex';
+    activeOrbit = complex && realImag ? reOrbit : orbit;
+    spatial = mode === '3d' || complex;
+    if (spatial) space ??= createSpace(kernel, surfaceHost, redraw);
+    clearAxis();
+    const names = complex ? ['Re z', 'Im z', realImag ? 'Re f(z)' : '|f(z)|'] : ['X', 'Y', 'Z'];
+    document.querySelectorAll('#axis-settings label').forEach((label,i) => {
+      label.hidden = i === 2 && !spatial;
+      label.querySelector('span').textContent = 'Ось ' + names[i];
+    });
+    surfaceHost.hidden = !spatial;
+    document.querySelector('#curves').hidden = spatial;
+    labelCanvas.hidden = spatial;
+    plot.setAttribute('aria-label', complex && realImag ?
+      'Комплексный график Re–Im. Высота — Re f(z), цвет — Im f(z). Перетаскивайте для поворота.' : complex ?
+      'Комплексный график в 3D. Оси Re z и Im z, высота равна модулю функции. Перетаскивайте для поворота.' : spatial ?
+      'Трёхмерный график. Перетаскивание и стрелки вращают график, плюс и минус меняют масштаб.' : planeLabel);
+    for (const button of plot.querySelectorAll('[data-mode]'))
+      button.setAttribute('aria-pressed', button.dataset.mode === mode);
+    gridKey = '';
+    redraw();
+  }
+  return {
+    redraw, camera, orbit, reOrbit, settings, setMode,
+    setColors(next) {
+      colors = next;
+      gridKey = '';
+      redraw();
+    },
+    get backend() { return spatial ? space.name : renderer.name; },
+    restore(state) {
+      Object.assign(settings, state.settings);
+      Object.assign(camera, { zoomY: undefined }, state.camera);
+      Object.assign(orbit, { zoomY: undefined, zoomZ: undefined }, state.orbit);
+      Object.assign(reOrbit, { zoomY: undefined, zoomZ: undefined }, state.reOrbit ?? initialOrbit());
+      setMode(state.mode, state.realImag);
+      syncSettings();
+      redraw();
+    },
+    exportPNG(callback) {
+      // Draw a fresh snapshot so exporting also works after GPU presentation.
+      const canvas = document.createElement('canvas');
+      const v = view();
+      v.dpr = Math.min(2, 8192 / Math.max(v.width, v.height));
+      canvas.width = Math.round(v.width * v.dpr);
+      canvas.height = Math.round(v.height * v.dpr);
+      const ctx = canvas.getContext('2d');
+      if (spatial) {
+        space.draw(ctx, v, activeOrbit, settings, colors, readCurves(), true);
+        canvas.toBlob(callback);
+        return;
+      }
+      grid(ctx, v, settings, colors);
+      const curves = readCurves();
+      drawIntervals(ctx, v, curves.filter(c => c.interval));
+      exportCurves(ctx, v, curves.filter(c => !c.interval), sample);
+      labels(ctx, v, settings, colors);
+      canvas.toBlob(callback);
+    },
+  };
+}

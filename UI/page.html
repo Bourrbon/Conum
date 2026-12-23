@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#ffffff">
+  <title>Новый график — Axiom</title>
+  <script>
+    // Restore the manual preference before the first paint.
+    try {
+      if (localStorage.getItem('axiom.theme') === 'dark') document.documentElement.dataset.theme = 'dark';
+    } catch { /* Local storage may be unavailable for file URLs. */ }
+  </script>
+  <style>/* styles */</style>
+</head>
+<body>
+  <main>
+    <header id="topbar">
+      <svg class="brand" viewBox="0 0 36 36" width="28" height="28" role="img">
+        <title>Axiom</title>
+        <rect width="36" height="36" rx="10" fill="#345cf5"/>
+        <path d="M5 22.5C10 22.5 10 10 15.1 10S20.1 26 25.1 26C29.1 26 29.6 17 32 14" stroke="white" fill="none" stroke-width="2.85" stroke-linecap="round"/>
+        <circle cx="15" cy="10" r="2.85" fill="white"/>
+      </svg>
+      <button id="document" class="quiet" aria-haspopup="true" aria-expanded="false">
+        <span id="title">Новый график</span><i data-icon="chevron-down"></i>
+      </button>
+      <div class="spacer"></div>
+      <button id="undo" class="tool" title="Отменить (Ctrl + Z)" disabled><i data-icon="undo"></i></button>
+      <button id="redo" class="tool" title="Повторить (Ctrl + Shift + Z)" disabled><i data-icon="redo"></i></button>
+      <button id="help" class="tool" title="Справка (?)"><i data-icon="help"></i></button>
+      <button id="export" class="primary" title="Экспорт"><i data-icon="download"></i></button>
+    </header>
+    <aside id="panel" aria-label="Редактор выражений">
+      <div class="panel-top">
+        <h1>Выражения</h1>
+        <span id="count"></span>
+        <div class="spacer"></div>
+        <div class="calculus-tools">
+          <button id="add-sum" title="Добавить сумму" aria-label="Добавить сумму">Σ</button>
+          <button id="add-integral" title="Добавить интеграл. Переменную можно указать перед пределами">∫</button>
+          <button id="add-derivative" title="Добавить производную. Переменную можно указать вторым аргументом">d/dx</button>
+        </div>
+        <button id="collapse" class="tool" title="Свернуть панель"><i data-icon="panel"></i></button>
+      </div>
+      <div class="scroll">
+        <div id="rows"></div>
+        <button id="add"><i data-icon="plus"></i>Добавить выражение</button>
+      </div>
+      <section id="keyboard">
+        <div class="keyboard-bar">
+          <button id="toggle-keys" aria-controls="keys" aria-expanded="true">
+            <i data-icon="keyboard"></i>Клавиатура<i data-icon="chevron-down"></i>
+          </button>
+          <button data-key="!" title="Факториал" aria-label="Факториал">!</button>
+          <button data-key="gamma" title="Гамма-функция" aria-label="Гамма-функция">Γ</button>
+        </div>
+        <div id="keys"></div>
+      </section>
+    </aside>
+    <div id="panel-resizer" role="separator" aria-orientation="vertical" aria-controls="panel"
+      aria-label="Ширина панели выражений" tabindex="0"
+      title="Потяните за границу или используйте стрелки ← →. Двойной щелчок вернёт исходную ширину."></div>
+    <section id="plot" tabindex="0" aria-label="Координатная плоскость. Стрелки перемещают график, плюс и минус меняют масштаб.">
+      <canvas id="grid"></canvas>
+      <div id="curves"><canvas></canvas></div>
+      <div id="surfaces" hidden><canvas></canvas></div>
+      <canvas id="labels"></canvas>
+      <div id="axis-hint" class="float" hidden></div>
+      <div id="probe" hidden><div id="point"></div><output></output></div>
+      <button id="expand-panel" class="tool float" title="Показать выражения"><i data-icon="panel"></i></button>
+      <div class="dimensions float" role="group" aria-label="Режим графика">
+        <button data-mode="2d" aria-pressed="true" title="Координатная плоскость">2D</button>
+        <button data-mode="3d" aria-pressed="false" title="Поверхности в пространстве">3D</button>
+        <button data-mode="complex" aria-pressed="false" aria-label="Комплексный режим 3D" title="Комплексные функции">3D ℂ</button>
+      </div>
+      <div id="complex-views" class="dimensions float" role="group" aria-label="Вид комплексного графика" hidden>
+        <button data-view="polar" title="Высота — модуль, цвет — аргумент">|f| · arg</button>
+        <button data-view="cartesian" title="Высота — действительная часть, цвет — мнимая">Re–Im</button>
+      </div>
+      <div class="plot-tools">
+        <button id="settings" class="tool float" title="Настройки графика" aria-haspopup="true" aria-expanded="false"><i data-icon="settings"></i></button>
+        <div class="float zoom">
+          <button id="zoom-in" class="tool" title="Увеличить (+)"><i data-icon="plus"></i></button>
+          <button id="zoom-out" class="tool" title="Уменьшить (−)"><i data-icon="minus"></i></button>
+        </div>
+        <button id="home" class="tool float" title="Исходный вид (0)"><i data-icon="home"></i></button>
+      </div>
+      <button id="fullscreen" class="tool float" title="На весь экран"><i data-icon="expand"></i></button>
+    </section>
+  </main>
+
+  <template id="row">
+    <div class="row">
+      <button class="grip" title="Переместить выражение (Alt + ↑ или ↓)" aria-expanded="false" aria-controls="move-menu" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"><i data-icon="dots"></i></button>
+      <span class="number" aria-hidden="true"></span>
+      <button class="color" title="Скрыть график" aria-pressed="true"><i data-icon="wave"></i></button>
+      <button class="play" title="Запустить" hidden><i data-icon="play"></i></button>
+      <label class="equation">
+        <span class="rhs"><span class="pretty" aria-hidden="true"></span>
+          <input type="text" placeholder="Введите выражение" maxlength="512" spellcheck="false"
+            autocapitalize="off" autocomplete="off" aria-label="Выражение"></span>
+      </label>
+      <div class="integrals" hidden></div>
+      <div class="reading">
+        <div class="timings" hidden></div>
+        <output class="result" hidden></output>
+      </div>
+      <button class="tool style" title="Цвет, тип и толщина линии" aria-controls="style-menu" aria-expanded="false"><i data-icon="more"></i></button>
+      <button class="tool configure" title="Настроить слайдер" aria-expanded="false" hidden><i data-icon="settings"></i></button>
+      <button class="tool remove" title="Удалить выражение"><i data-icon="x"></i></button>
+      <div class="error" role="status" hidden></div>
+      <div class="suggestions" hidden></div>
+      <div class="slider" hidden></div>
+    </div>
+  </template>
+  <template id="integral">
+    <div class="integral">
+      <select aria-label="Метод интегрирования">
+        <option value="midpoint">Средние прямоугольники</option>
+        <option value="trapezoid">Трапеции</option>
+        <option value="simpson">Метод Симпсона</option>
+        <option value="kronrod">Гаусс — Кронрод</option>
+      </select>
+      <label><span></span><input type="text" maxlength="16" spellcheck="false" autocomplete="off"></label>
+    </div>
+  </template>
+  <template id="slider">
+    <div class="track">
+      <button class="min" title="Изменить минимум"></button>
+      <input type="range">
+      <button class="max" title="Изменить максимум"></button>
+    </div>
+    <form class="bounds" hidden>
+      <label>Мин.<input name="min" type="number" step="any" required></label>
+      <label>Макс.<input name="max" type="number" step="any" required></label>
+      <label>Шаг<input name="step" type="number" step="any" required></label>
+      <div class="error" role="status" hidden></div>
+      <button class="hide-slider" type="button">Скрыть слайдер</button>
+      <button class="done">Готово</button>
+    </form>
+  </template>
+  <div id="doc-menu" class="popover menu" hidden>
+    <button id="rename"><i data-icon="edit"></i>Переименовать</button>
+    <button id="new"><i data-icon="plus"></i>Новый график</button>
+    <button id="open"><i data-icon="folder"></i>Открыть из файла</button>
+    <button id="parameters"><i data-icon="settings"></i>Пример со слайдерами</button>
+    <button id="waves"><i data-icon="wave"></i>Волны в 3D</button>
+    <button id="complex-demo"><i data-icon="wave"></i>Нули и полюса в ℂ</button>
+    <button id="re-im-demo"><i data-icon="wave"></i>Квадрат z² · Re–Im</button>
+    <button id="fourier"><i data-icon="wave"></i>Ряд Фурье</button>
+    <button id="demo"><i data-icon="wave"></i>Вернуть примеры</button>
+  </div>
+  <input id="file" type="file" accept=".json,application/json" hidden>
+  <div id="plot-settings" class="popover" hidden>
+    <h2>Настройки графика</h2>
+    <label>Сетка<input type="checkbox" data-setting="grid" checked></label>
+    <label>Мелкая сетка<input type="checkbox" data-setting="minor" checked></label>
+    <label>Оси координат<input type="checkbox" data-setting="axes" checked></label>
+    <label>Подписи осей<input type="checkbox" data-setting="labels" checked></label>
+    <label>Координаты точек<input type="checkbox" data-setting="probe" checked></label>
+    <fieldset id="axis-settings">
+      <legend>Логарифмическая шкала</legend>
+      <label><span>Ось X</span><input type="checkbox" data-setting="logX"></label>
+      <label><span>Ось Y</span><input type="checkbox" data-setting="logY"></label>
+      <label hidden><span>Ось Z</span><input type="checkbox" data-setting="logZ"></label>
+      <p>Основание 10. Видны только положительные значения.</p>
+    </fieldset>
+    <p class="scale-help">Удерживайте <kbd>Shift</kbd> и тяните ось или крутите колесо рядом с ней.</p>
+    <label class="theme-control">Тёмная тема<input type="checkbox" role="switch" id="dark-theme"></label>
+  </div>
+  <div id="move-menu" class="popover menu" hidden>
+    <button id="move-up"><i data-icon="up"></i>На строку вверх</button>
+    <button id="move-down"><i data-icon="down"></i>На строку вниз</button>
+  </div>
+  <div id="style-menu" class="popover" hidden>
+    <h2>Цвет линии</h2>
+    <label id="phase-style" hidden><span>Цвет по аргументу</span><input type="checkbox" id="phase" checked></label>
+    <div class="swatches">
+      <div id="palette"></div>
+      <label class="picker" title="Свой цвет"><input type="color" id="custom-color" aria-label="Свой цвет"></label>
+    </div>
+    <h2>Тип линии</h2>
+    <div id="line-types"></div>
+    <h2>Толщина</h2>
+    <div id="weights"></div>
+    <div id="surface-style" hidden>
+      <label for="transparency">Прозрачность <output for="transparency" aria-hidden="true">0%</output></label>
+      <input id="transparency" type="range" min="0" max="100" step="1" value="0">
+    </div>
+  </div>
+
+  <dialog id="modal" aria-labelledby="modal-heading">
+    <div class="modal-head">
+      <h2 id="modal-heading"></h2>
+      <button id="close" class="tool" title="Закрыть"><i data-icon="x"></i></button>
+    </div>
+    <form id="rename-form" hidden>
+      <input id="name" type="text" aria-label="Название графика" maxlength="60" required>
+      <button class="primary">Сохранить</button>
+    </form>
+    <div id="downloads" hidden>
+      <button id="png"><i data-icon="image"></i><span><b>Изображение PNG</b>График без панелей управления</span><i data-icon="download"></i></button>
+      <button id="json"><i data-icon="file"></i><span><b>Проект JSON</b>Чтобы продолжить редактирование</span><i data-icon="download"></i></button>
+    </div>
+    <div id="guide" hidden>
+      <p>В режиме <b>3D ℂ → Re–Im</b> попробуйте <code>f(z) = z^2</code>. Высота поверхности равна Re f(z), а цвет показывает Im f(z). Слева внизу расположена цветовая шкала. В меню названия есть пример «Квадрат z² · Re–Im». Кнопка <b>|f| · arg</b> возвращает вид с модулем и аргументом.</p>
+      <p>Вводите по одному выражению в строке. <kbd>Enter</kbd> добавляет строку. Можно вставить несколько строк сразу.</p>
+      <p>Щёлкните по нужной части формулы, чтобы поставить курсор. Двойной щелчок выделит число или символ. Для дроби нажмите <kbd>/</kbd>, для степени <kbd>^</kbd>, для индекса <kbd>_</kbd>.</p>
+      <p>В режиме <b>3D</b> попробуйте <code>z = sin(x)cos(y)</code> или <code>x^2+y^2+z^2=9</code>. Перетаскивайте график для поворота, меняйте масштаб колесом или двумя пальцами. Домик вернёт исходный вид. В меню названия есть пример «Волны в 3D».</p>
+      <p>В режиме <b>3D ℂ → |f| · arg</b> введите <code>f(z) = z^2 + 1</code> или <code>sin(z)</code>. На плоскости <b>z = x + iy</b>, высота равна <b>|f(z)|</b>. Цвет показывает аргумент в радианах от −π до π. В нуле аргумент не определён. Наведите указатель на поверхность, чтобы увидеть значение функции.</p>
+      <p>Попробуйте <code>f(1+i)</code>, <code>conj(z)</code>, <code>re(z)</code>, <code>im(z)</code> и <code>arg(z)</code>. Для постоянной поверхности введите <code>w = 2i</code>. В меню <b>•••</b> можно отключить цвет по аргументу. В меню названия есть пример «Нули и полюса в ℂ».</p>
+      <p>Кнопка <b>Σ</b> вставляет сумму. В <code>sum(n^2; n; 1; 10)</code> сначала идёт слагаемое, затем индекс и обе границы. Сумма квадратов от 1 до 10 равна 385.</p>
+      <p>Попробуйте <code>y = sum(sin(nx)/n; n; 1; c)</code> со слайдером c. Можно вынести коэффициенты в отдельную строку, например <code>a_n = 1/n</code>, и подставить <code>a_n</code> в сумму по n. В меню названия есть готовый «Ряд Фурье». Строка <code>a ≤ x ≤ b</code> выделяет интервал.</p>
+      <p>Факториал <code>x!</code> равен <code>gamma(x+1)</code>. Можно вводить и <code>Γ(x)</code>. Попробуйте <code>sin(x!)</code>, <code>ln(x!)</code>, <code>diff(x!)</code> или <code>int(t!; t; 0; x)</code>. В 3D ℂ введите <code>f(z) = z!</code>. На отрицательных целых числах факториал не определён.</p>
+      <div class="examples"><code>2sin(x)</code><code>x^2 + y^2 = 9</code><code>x = 2</code><code>xy = 1</code></div>
+      <p>Задайте <code>a = 2</code> и введите <code>y = ax + b</code>. Нажмите на <b>b</b> под уравнением, чтобы добавить слайдер. Числа на концах шкалы открывают настройки границ и шага. Кнопка слева запускает анимацию.</p>
+      <p>У <code>a_0 = 6*0.154</code> справа появится <b>0.924</b>. Используйте результат в других строках, например <code>a_0 + a</code>. Для горизонтальной прямой укажите <code>y = 3</code>.</p>
+      <p>Задайте <code>f_1 = x^2</code>. В другой строке введите <code>y = f_1 + x</code> или вычислите <code>f_1(3)</code>. Имя без скобок означает <code>f_1(x)</code>. Порядок строк не важен.</p>
+      <p>В 3D задайте <code>z_1 = e^(-x^2-y^2)</code>. В другой строке введите <code>z = diff(z_1; x) + diff(z_1; y)</code> для суммы частных производных или <code>z_1(0; 0)</code> для значения в начале координат. Цветной круг скрывает поверхность, сохраняя ссылки на неё.</p>
+      <p>Кнопка <b>∫</b> вставляет интеграл. В <code>int(y^2; 0; 1)</code> интегрирование идёт по y. Переменную можно указать перед пределами, например <code>int(x*y; y; 0; 1)</code> или <code>int(t^2; t; 0; x)</code>.</p>
+      <p>Выберите метод под формулой. <b>N</b> — число разбиений, для Симпсона требуется чётное. <b>ε</b> — допуск Гаусса — Кронрода. Нажмите на время численного результата для повторного замера. Для графика указано время расчёта всех точек и среднее на один интеграл с учётом остальной формулы.</p>
+      <p>Кнопка <b>d/dx</b> добавляет производную. <code>diff(x^3)</code> и <code>f'(x)</code> строят графики, <code>diff(x^3; 2)</code> и <code>f'(2)</code> вычисляют значения в точке. Чтобы применить операцию к части формулы, выделите её перед нажатием кнопки.</p>
+      <p>Обе операции выбирают координату отдельно для каждого выражения в порядке x, y, z. В 3D попробуйте <code>z = diff(sin(x)) + diff(cos(y^2))</code>. Для частной производной укажите переменную, например <code>diff(x*y^2; y)</code>. Третий аргумент задаёт точку, как в <code>diff(x*y^2; y; 3)</code>.</p>
+      <p>Умножение можно пропускать. Доступны <b>π</b>, <b>e</b>, <b>abs</b>, <b>exp</b>, <b>ln</b>, <b>log</b> (по основанию 10), <b>log2</b>, <b>floor</b>, <b>ceil</b>, <b>round</b>, <b>sign</b> и тригонометрические функции в радианах.</p>
+      <p>Перетащите строку за шесть точек слева или нажмите на них и выберите направление. В поле выражения работают <kbd>Alt + ↑</kbd> и <kbd>Alt + ↓</kbd>.</p>
+      <p>Цветной круг скрывает и показывает график. В меню <b>•••</b> выберите цвет, толщину и тип линии — сплошную, штриховую или точечную. Радужный круг открывает выбор своего цвета. В 3D ползунок «Прозрачность» регулирует видимость поверхности и её сетки от 0% (непрозрачная) до 100% (невидимая).</p>
+      <p>Перетаскивайте плоскость и меняйте масштаб колесом или двумя пальцами. Чтобы узнать координаты, наведите указатель на кривую или коснитесь её.</p>
+      <p>Удерживайте <kbd>Shift</kbd> и потяните нужную ось вдоль её направления или прокрутите колесо рядом с ней. В 3D наведите указатель на шкалу на грани куба. Домик сбросит масштаб всех осей.</p>
+      <p>В настройках графика включите логарифмическую шкалу отдельно для каждой оси. Равный шаг соответствует изменению в 10 раз. Ноль и отрицательные значения на этой оси не отображаются. Например, <code>y = x^2</code> при двух логарифмических осях станет прямой.</p>
+      <p>Изменения сохраняются в этом браузере. Для переноса используйте экспорт проекта и «Открыть из файла» в меню графика.</p>
+      <div id="runtime"></div>
+    </div>
+  </dialog>
+  <div id="toast" role="status" hidden></div>
+  <script type="application/wasm" id="wasm">WASM_BYTES</script>
+  <script type="importmap">MODULE_MAP</script>
+  <script type="module">/* application */</script>
+</body>
+</html>

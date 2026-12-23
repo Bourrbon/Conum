@@ -1,0 +1,157 @@
+#pragma once
+
+#include "program.hpp"
+
+namespace axiom {
+
+// Use the checked instruction stream, local scopes and work budget of the
+// real interpreter. Only the complex mode pays for two-component arithmetic.
+inline auto Program::run_complex(unsigned start, unsigned end, Complex z, unsigned sums,
+                                 Dual current, Dual outer) const noexcept -> Dual {
+    using enum Op;
+    constexpr Dual invalid{cx::invalid, cx::invalid};
+    unsigned depth = start;
+    for (unsigned i = start; i < end; ++i) {
+        const auto [op, arg] = instructions_[i];
+        switch (op) {
+            case constant:  workspace_[depth++] = {arg, 0}; continue;
+            case imaginary: workspace_[depth++] = {{0,arg}, 0}; continue;
+            case axis_x:    workspace_[depth++] = {z.re, 0}; continue;
+            case axis_y:    workspace_[depth++] = {z.im, 0}; continue;
+            case axis_z:    workspace_[depth++] = {z, 0}; continue;
+            case index:     workspace_[depth++] = {indices_[sums-1-static_cast<unsigned>(arg)], 0}; continue;
+            case bound:     workspace_[depth++] = arg == 0 ? current : outer; continue;
+            default: break;
+        }
+        if (op >= derivative && op <= sum) {
+            const auto length = static_cast<unsigned>(arg), begin = i+1, finish = begin+length;
+            const auto body = [&](Dual local, unsigned level) {
+                remaining_ -= static_cast<int>(length);
+                if (exhausted()) return invalid;
+                return run_complex(begin, finish, z, level, local, op == sum ? outer : current);
+            };
+            const Dual last = workspace_[--depth];
+            Dual result{};
+            if (op == derivative) {
+                result.value = body({last.value, 1}, sums).slope;
+            } else if (op == sum) {
+                const Dual first = workspace_[--depth];
+                const double lo = __builtin_ceil(first.value.re), hi = __builtin_floor(last.value.re);
+                constexpr double safe = 9007199254740991.;
+                if (first.value.im != 0 || last.value.im != 0 || first.slope != 0 || last.slope != 0 ||
+                    !(__builtin_fabs(lo) <= safe && __builtin_fabs(hi) <= safe && hi-lo < 100'000))
+                    return invalid;
+                quadrature::Sum re, im, dr, di;
+                for (double n = lo; n <= hi; ++n) {
+                    indices_[sums] = n;
+                    const auto term = body(current, sums+1);
+                    if (!term.value.finite() || !term.slope.finite()) return invalid;
+                    re.add(term.value.re); im.add(term.value.im);
+                    dr.add(term.slope.re); di.add(term.slope.im);
+                }
+                result = {{re.value, im.value}, {dr.value, di.value}};
+            } else {
+                // Parameterize the straight segment once. Use the existing
+                // real quadratures for each component of f(t) dt.
+                const Dual upper = workspace_[--depth], lower = workspace_[--depth];
+                const Complex delta = upper.value - lower.value;
+                const Complex change = upper.slope - lower.slope;
+                const auto rule = static_cast<Rule>(static_cast<unsigned>(op) - static_cast<unsigned>(midpoint));
+                if (last.value.im != 0) return invalid;
+                ++integrals_;
+                const auto integrate = [&](bool slope, bool imag) {
+                    const auto f = [&](double u) {
+                        const auto t = body({lower.value+delta*u, lower.slope+change*u}, sums);
+                        const auto v = slope ? t.slope*delta + t.value*change : t.value*delta;
+                        return imag ? v.im : v.re;
+                    };
+                    return quadrature::integrate(f, 0, 1, rule, last.value.re);
+                };
+                if (delta != 0) result.value = {integrate(false,false), integrate(false,true)};
+                if (current.slope != 0 || lower.slope != 0 || upper.slope != 0)
+                    result.slope = {integrate(true,false), integrate(true,true)};
+            }
+            if (!result.value.finite() || !result.slope.finite()) return invalid;
+            workspace_[depth++] = result;
+            i += length;
+            continue;
+        }
+
+        const auto [b, db] = workspace_[--depth];
+        const auto [a, da] = op >= add && op <= power ? workspace_[--depth] : Dual{};
+        Complex v, d;
+        switch (op) {
+            case add:       v = a+b; break;
+            case subtract:  v = a-b; break;
+            case multiply:  v = a*b; break;
+            case divide:    v = a/b; break;
+            case power:     v = cx::power(a,b); break;
+            case negate:    v = -b; break;
+            case sin:       v = cx::sine(b); break;
+            case cos:       v = cx::cosine(b); break;
+            case tan:       v = cx::tangent(b); break;
+            case cot:       v = 1/cx::tangent(b); break;
+            case sqrt:      v = cx::root(b); break;
+            case abs:       v = b.magnitude(); break;
+            case ln:        v = cx::logarithm(b); break;
+            case log10:     v = cx::logarithm(b)*.43429448190325182765; break;
+            case log2:      v = cx::logarithm(b)*1.4426950408889634074; break;
+            case exp:       v = cx::exponential(b); break;
+            case gamma:     v = special::gamma(b); break;
+            case log_gamma: v = special::log_gamma(b); break;
+            case asin:      v = cx::arcsine(b); break;
+            case acos:      v = cx::pi*.5 - cx::arcsine(b); break;
+            case atan:      v = cx::arctangent(b); break;
+            case sinh:      v = -cx::unit*cx::sine(cx::unit*b); break;
+            case cosh:      v = cx::cosine(cx::unit*b); break;
+            case tanh:      v = -cx::unit*cx::tangent(cx::unit*b); break;
+            case floor:     v = {__builtin_floor(b.re), __builtin_floor(b.im)}; break;
+            case ceil:      v = {__builtin_ceil(b.re), __builtin_ceil(b.im)}; break;
+            case round:     v = {__builtin_floor(b.re+.5), __builtin_floor(b.im+.5)}; break;
+            case sign:      v = b == 0 ? 0 : b/b.magnitude(); break;
+            case real_part: v = b.re; break;
+            case imag_part: v = b.im; break;
+            case phase:     v = b.angle(); break;
+            case conjugate: v = {b.re,-b.im}; break;
+            default: return invalid;
+        }
+        if (!v.finite()) return invalid;
+        // Complex derivatives only exist for holomorphic operations.
+        if (da != 0 || db != 0) {
+            switch (op) {
+                case add:      d = da+db; break;
+                case subtract: d = da-db; break;
+                case multiply: d = da*b+a*db; break;
+                case divide:   d = (da-v*db)/b; break;
+                case power:
+                    if (db != 0) d = v*(db*cx::logarithm(a)+b*da/a);
+                    else if (b != 0) d = b*cx::power(a,b-1)*da;
+                    break;
+                case negate: d = -db; break;
+                case sin:  d = cx::cosine(b)*db; break;
+                case cos:  d = -cx::sine(b)*db; break;
+                case tan:  d = (1+v*v)*db; break;
+                case cot:  d = -(1+v*v)*db; break;
+                case sqrt: d = db/(2*v); break;
+                case ln:   d = db/b; break;
+                case log10: d = db/b*.43429448190325182765; break;
+                case log2: d = db/b*1.4426950408889634074; break;
+                case exp:  d = v*db; break;
+                case gamma: d = v*special::psi(b)*db; break;
+                case log_gamma: d = special::psi(b)*db; break;
+                case asin: d = db/cx::root(1-b*b); break;
+                case acos: d = -db/cx::root(1-b*b); break;
+                case atan: d = db/(1+b*b); break;
+                case sinh: d = cx::cosine(cx::unit*b)*db; break;
+                case cosh: d = -cx::unit*cx::sine(cx::unit*b)*db; break;
+                case tanh: d = (1-v*v)*db; break;
+                default: return invalid;
+            }
+            if (!d.finite()) return invalid;
+        }
+        workspace_[depth++] = {v,d};
+    }
+    return workspace_[start];
+}
+
+} // namespace axiom

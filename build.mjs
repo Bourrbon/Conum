@@ -1,0 +1,44 @@
+// Produce one offline HTML file. The import map keeps modules isolated,
+// and data URLs avoid cross-origin module and WASM fetches on file://.
+import { readFileSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+process.chdir(fileURLToPath(new URL('.', import.meta.url)));
+if (process.argv.includes('--wasm')) {
+  execFileSync('clang++', ['--target=wasm32', '-std=c++26', '-O3', '-ffreestanding',
+    '-nostdlib', '-fno-exceptions', '-fno-rtti', '-Wall', '-Wextra', '-Wconversion', '-pedantic-errors',
+    '-Wl,--no-entry', '-Wl,--strip-all', 'Engine/kernel.cpp', '-o', 'Engine/kernel.wasm'],
+    { stdio: 'inherit' });
+}
+
+const modules = {
+  expression: 'Numerical Methods/expression.mjs',
+  wasm: 'Engine/wasm.mjs',
+  renderer: 'Engine/renderer.mjs',
+  grid: 'Engine/grid.mjs',
+  surfaces: 'Engine/surfaces.mjs',
+  project: 'UI/project.mjs',
+  icons: 'UI/icons.mjs',
+  keyboard: 'UI/keyboard.mjs',
+  panel: 'UI/panel.mjs',
+  reorder: 'UI/reorder.mjs',
+  sliders: 'UI/sliders.mjs',
+  formula: 'UI/formula.mjs',
+  editor: 'UI/editor.mjs',
+  calculus: 'UI/calculus.mjs',
+  plot: 'UI/plot.mjs',
+  space: 'UI/space.mjs',
+};
+const base64 = path => readFileSync(path).toString('base64');
+const imports = {};
+for (const [name, path] of Object.entries(modules))
+  imports[name] = 'data:text/javascript;base64,' + base64(path);
+
+const html = readFileSync('UI/page.html', 'utf8')
+  .replace('/* styles */', () => readFileSync('UI/style.css', 'utf8'))
+  .replace('WASM_BYTES', () => base64('Engine/kernel.wasm'))
+  .replace('MODULE_MAP', () => JSON.stringify({ imports }))
+  .replace('/* application */', () => readFileSync('UI/app.mjs', 'utf8'));
+writeFileSync('index.html', html);
+console.log('Built index.html (' + Buffer.byteLength(html) + ' bytes)');

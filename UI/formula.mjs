@@ -1,0 +1,253 @@
+import { normalize, draftFormula } from 'expression';
+import { attachEditor, refreshSelection } from 'editor';
+
+// Native MathML keeps the standalone build independent of font and script CDNs.
+function math(tag, ...children) {
+  const el = document.createElementNS('http://www.w3.org/1998/Math/MathML', tag);
+  el.append(...children);
+  return el;
+}
+const row = (...items) => math('mrow', ...items);
+const op = symbol => math('mo', symbol);
+function delimiter(symbol, stretchy = true) {
+  const el = op(symbol);
+  el.setAttribute('lspace', '0');
+  el.setAttribute('rspace', '0');
+  el.setAttribute('stretchy', stretchy);
+  return el;
+}
+function mark(el, at, length = 1) {
+  if (Number.isInteger(at)) {
+    el.dataset.at = at;
+    el.dataset.length = length;
+  }
+  return el;
+}
+function fence(body, left = '(', right = ')', open, close) {
+  const tall = 'mfrac, msqrt, munderover, .limits, .terms';
+  const stretch = body.matches(tall) || !!body.querySelector(tall);
+  return row(mark(delimiter(left, stretch), open), body, mark(delimiter(right, stretch), close));
+}
+const fraction = (a, b) => math('mfrac', a, b);
+const space = () => math('mtext', ' ');
+const upright = name => {
+  const result = math('mi', name);
+  result.setAttribute('mathvariant', 'normal');
+  return result;
+};
+
+function identifier(token, at, power) {
+  const [name, index] = token.split('_');
+  const base = mark(math('mi', name === 'pi' ? 'π' : name), at, name.length);
+  if (!index) return power ? math('msup', base, power) : base;
+  const sub = /^\d/.test(index) ? math('mn', index) : math('mi', index);
+  mark(sub, at + name.length + 1, index.length);
+  return power ? math('msubsup', base, sub, power) : math('msub', base, sub);
+}
+
+function number(text, at) {
+  const [mantissa, exponent] = text.split('e');
+  const digits = mark(math('mn', mantissa), at, mantissa.length);
+  if (!exponent) return digits;
+  const expAt = at + mantissa.length;
+  const value = exponent.replace(/^[+-]/, '');
+  const power = mark(math('mn', value), at + text.length - value.length, value.length);
+  return row(digits, op('⋅'), math('msup', mark(math('mn', '10'), expAt),
+    exponent.startsWith('-') ? row(mark(op('−'), expAt + 1), power) : power));
+}
+
+function render(node, unwrap = false) {
+  let result = content(node);
+  // The fraction bar, exponent position or radical already groups its contents.
+  const groups = node.groups ?? [];
+  for (let i = 0; i < groups.length - Number(unwrap); ++i)
+    result = fence(result, '(', ')', ...groups[i]);
+  return result;
+}
+
+function content({ token, left, arg, second, separator, binder, body, prime, at, open, close, binderAt, partial }) {
+  const call = (child, a, b) => fence(child, a, b, open, close);
+  switch (token) {
+    case '+': case '-': {
+      const sign = mark(op(token === '+' ? '+' : '−'), at);
+      if (!left) return row(sign, render(arg));
+      const result = render(left);
+      const terms = result.classList.contains('terms') ? result : row(result);
+      terms.classList.add('terms');
+      terms.append(sign, render(arg));
+      return terms;
+    }
+    case '*': case '': {
+      const result = row(render(left));
+      if (token) result.append(mark(op('⋅'), at));
+      else if (/^(sin|cos|tan|cot|ln|log|exp|acos|asin|atan|round|sign|gamma|fact)/.test(arg.token)) result.append(space());
+      result.append(render(arg));
+      return result;
+    }
+    case '/': return fraction(render(left, true), render(arg, true));
+    case '^': {
+      const power = render(arg, true);
+      if (!left.groups && left.arg?.token === undefined && left.token.includes('_')) return identifier(left.token, left.at, power);
+      const base = render(left);
+      const needsGroup = !left.groups && (['sum', 'int', 'diff'].includes(left.token) || /\de/.test(left.token));
+      return math('msup', needsGroup ? fence(base) : base, power);
+    }
+    case '!': {
+      const base = render(arg);
+      const group = !arg.groups && (['sum', 'int', 'diff'].includes(arg.token) || /\de/.test(arg.token));
+      return row(group ? fence(base) : base, mark(delimiter('!', false), at));
+    }
+    case 'gamma': return row(mark(upright('Γ'), at, token.length), call(render(arg)));
+    case 'sqrt': return mark(math('msqrt', render(arg, true)), at, token.length);
+    case '|': case 'abs': return call(render(arg), '|', '|');
+    case 'floor': return call(render(arg), '⌊', '⌋');
+    case 'ceil': return call(render(arg), '⌈', '⌉');
+    case 'sum': {
+      const symbol = mark(op('∑'), at, token.length);
+      symbol.classList.add('sum-symbol');
+      const lower = row(identifier(binder, binderAt), op('='), render(left, true));
+      const limits = math('munderover', symbol, lower, render(arg, true));
+      return row(limits, fence(render(body, true), '(', ')', open));
+    }
+    case 'int': {
+      const limits = math('msubsup', mark(op('∫'), at, token.length), render(left, true), render(arg, true));
+      limits.classList.add('limits');
+      const inside = render(body);
+      const group = body.left && ['+', '-'].includes(body.token) && !body.groups;
+      return row(limits, group ? fence(inside) : inside, space(), upright('d'), identifier(binder, binderAt ?? close));
+    }
+    case 'diff': {
+      const d = partial ? '∂' : 'd';
+      const dx = row(upright(d), identifier(binder, binderAt));
+      const result = row(mark(fraction(upright(d), dx), at, token.length),
+        fence(render(body, true), '(', ')', open, arg.token === undefined ? close : undefined));
+      if (arg.token === undefined) return result;
+      return math('msub', row(result, delimiter('|')), row(identifier(binder), op('='), render(arg)));
+    }
+  }
+  if (/^[\d.]/.test(token)) return number(token, at);
+  if (prime) return row(identifier(token, at, mark(op('′'), open - 1)), call(render(arg)));
+  if (arg?.token === undefined) return identifier(token, at);
+  const name = token === 'log2' ? math('msub', mark(upright('log'), at, 3), mark(math('mn', '2'), at+3)) :
+    token.length > 1 && !token.includes('_') ? mark(upright(token), at, token.length) : identifier(token, at);
+  return row(name, call(second ? row(render(arg), mark(op(';'), separator), render(second)) : render(arg)));
+}
+
+// Chrome lays out a MathML expression as one unbreakable box. Split long
+// sums between terms, keeping each fraction, function and exponent intact.
+function fit(target) {
+  const root = target.firstElementChild;
+  if (!root || !target.clientWidth) return;
+  root.style.fontSize = '';
+  target.classList.remove('wide');
+  for (const table of root.querySelectorAll('mtable')) {
+    const terms = row();
+    terms.classList.add('terms');
+    for (const line of table.children) terms.append(...line.firstChild.childNodes);
+    table.replaceWith(terms);
+  }
+  const width = target.clientWidth - 5;
+  const measure = el => el.getBoundingClientRect().width;
+  if (measure(root) <= width) return;
+  const minSize = 16;
+  const idealSize = parseFloat(getComputedStyle(root).fontSize);
+  const available = width * idealSize / minSize;
+  for (const terms of [...root.querySelectorAll('.terms')].reverse()) {
+    const excess = measure(root) - available;
+    if (excess <= 0) break;
+    const size = measure(terms);
+    if (size < width / 2) continue;
+    const limit = Math.max(width * .55, size - excess - 12);
+    const table = math('mtable');
+    const parts = [...terms.children];
+    const widths = parts.map(measure);
+    let line = math('mtd', parts[0]), used = widths[0];
+    table.append(math('mtr', line));
+    for (let i = 1; i < parts.length; i += 2) {
+      const next = widths[i] + widths[i + 1] + 10;
+      if (used + next > limit) {
+        line = math('mtd');
+        table.append(math('mtr', line));
+        used = 0;
+      }
+      line.append(parts[i], parts[i + 1]);
+      used += next;
+    }
+    terms.replaceWith(table);
+  }
+  const size = measure(root);
+  if (size > width) {
+    const font = Math.max(minSize, idealSize * width / size);
+    root.style.fontSize = font + 'px';
+    // Stretchy delimiters switch glyphs in steps as the font size changes.
+    if (font > minSize && target.scrollWidth > target.clientWidth)
+      root.style.fontSize = Math.max(minSize, font - .75) + 'px';
+  }
+  target.classList.toggle('wide', target.scrollWidth > target.clientWidth);
+}
+
+const sizes = new WeakMap();
+const observer = new ResizeObserver(entries => {
+  for (const { target, contentRect: { width } } of entries) {
+    if (!width || sizes.get(target) === width) continue;
+    sizes.set(target, width);
+    fit(target);
+    refreshSelection(target);
+  }
+});
+
+const saved = new WeakMap();
+export function typeset(target, source, result) {
+  let { formula, calls } = result;
+  const input = target.parentElement.querySelector('input');
+  if (!saved.has(target)) {
+    const refit = () => {
+      const current = saved.get(target);
+      if (!current.result.formula) typeset(target, input.value, current.result);
+    };
+    attachEditor(input, target, refit);
+  }
+  const draft = !formula && !!source.trim() && document.activeElement === input;
+  const key = JSON.stringify([source, calls, draft, result.spatial, result.functionNames && [...result.functionNames]]);
+  // A definition elsewhere can turn a product like f(x) into a function call.
+  if (saved.get(target)?.key === key) return;
+  saved.set(target, { key, result });
+  observer.unobserve(target);
+  sizes.delete(target);
+  if (!formula && !draft) {
+    target.classList.remove('wide');
+    target.textContent = source.trim() ? source : '';
+    return;
+  }
+  let offsets = [], text = normalize(source, offsets);
+  if (draft) {
+    const preview = draftFormula(text, offsets, result.functionNames, result.spatial);
+    if (preview.formula) ({ formula, text, offsets } = preview);
+  }
+  let cursor = 0;
+  const parts = formula ? formula.map(part => {
+    if (typeof part !== 'string') return render(part);
+    const at = text.indexOf(part, cursor);
+    cursor = at + 1;
+    return mark(op(part), at);
+  }) : [mark(math('mtext', source), 0, source.length)];
+  // Keep the left side with the first term if the right side wraps.
+  if (formula?.[1] === '=' && parts[2].classList.contains('terms')) {
+    const [lhs, equals, terms] = parts;
+    terms.prepend(row(lhs, equals, terms.firstElementChild));
+    parts.splice(0, 2);
+  }
+  const root = math('math', ...parts);
+  for (const el of root.querySelectorAll('[data-at]')) {
+    const at = +el.dataset.at;
+    const a = formula ? offsets[at] : 0;
+    let b = formula ? offsets[at + +el.dataset.length] : source.length;
+    if (source[a-1] === '{' && source[b-1] === '}') --b;
+    el.dataset.start = a;
+    el.dataset.end = b;
+    if (a === b && draft) el.classList.add('placeholder');
+  }
+  target.replaceChildren(root);
+  observer.observe(target);
+  refreshSelection(target);
+}
