@@ -288,7 +288,7 @@ h1 { font-size: 18px; font-weight: 600; letter-spacing: -.3px; }
 }
 #keys button.math { font: 19px/1 var(--math); }
 #keys #add-integral { font-size: 24px; }
-#keys #add-derivative { grid-column: span 2; font-style: italic; }
+#keys #add-derivative { font-size: 17px; font-style: italic; }
 #keys .op, #keys .fn { background: var(--function-key); }
 #keys button.op { font-size: 22px; color: var(--accent); }
 #keys .icon { width: 18px; height: 18px; stroke-width: 2; }

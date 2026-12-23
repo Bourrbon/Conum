@@ -8,7 +8,7 @@ const functions = {
 };
 const constants = { pi: Math.PI, e: Math.E };
 const precedence = { '+': 1, '-': 1, '*': 2, '/': 2, '^': 4 };
-const names = [...Object.keys(functions), 'pi'].sort((a,b) => b.length-a.length);
+const names = [...Object.keys(functions), 'pi', 'inf', 'infinity'].sort((a,b) => b.length-a.length);
 const identifier = /^[a-z](?:_(?:\d+|[a-z]\d*))?$/;
 const literal = /^[+-]?\s*(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/;
 const functionHead = /^([a-z](?:_(?:\d+|[a-z]\d*))?)\s*\(\s*(x(?:\s*;\s*y)?|y|z)\s*\)\s*=/;
@@ -39,7 +39,7 @@ function separators(text) {
 }
 
 const aliases = { '−':'-', '–':'-', '—':'-', '·':'*', '⋅':'*', '×':'*', '÷':'/', '**':'^',
-  '²':'^2', '³':'^3', 'π':'pi', '√':'sqrt', 'х':'x', 'у':'y', ctg:'cot', tg:'tan', '∫':'int',
+  '²':'^2', '³':'^3', 'π':'pi', '∞':'inf', '√':'sqrt', 'х':'x', 'у':'y', ctg:'cot', tg:'tan', '∫':'int',
   integral:'int', '∑':'sum', 'σ':'sum', 'γ':'gamma', 'ₙ':'_n', '<=':'≤', '′':"'", '’':"'" };
 
 // For the editor, map boundaries in normalized tokens back to UTF-16 offsets
@@ -48,7 +48,7 @@ export function normalize(source, offsets) {
   const raw = source.trim().toLowerCase();
   const start = source.length - source.trimStart().length;
   let prev = 0;
-  const text = raw.replace(/[−–—·⋅×÷²³π√ху∫∑σγₙ′’]|\*\*|ctg|tg|integral(?=\s*\()|d\s*\/\s*d[xyz](?=\s*\()|<=|_\{(?:\d+|[a-z]\d*)\}|[₀-₉]+/g,
+  const text = raw.replace(/[−–—·⋅×÷²³π∞√ху∫∑σγₙ′’]|\*\*|ctg|tg|integral(?=\s*\()|d\s*\/\s*d[xyz](?=\s*\()|<=|_\{(?:\d+|[a-z]\d*)\}|[₀-₉]+/g,
     (part, at) => {
       const replacement = aliases[part] ?? (part[0] === 'd' ? 'd/d' + part.at(-1) :
         part[0] === '_' ? '_' + part.slice(2, -1) : '_' + [...part].map(c => subdigits.indexOf(c)).join(''));
@@ -208,10 +208,21 @@ function parseRow(text, functionNames, spatial = false, draft = false) {
       }
       const limit = () => {
         if (tokens[index++] !== ';') throw Error('Укажите оба предела, например int(x^2; 0; 1)');
+        // Keep the sign in the typeset formula but emit a single literal.
+        const sign = tokens[index] === '+' || tokens[index] === '-' ? tokens[index] : '';
+        const pos = index + Number(!!sign);
+        const token = tokens[pos];
+        if (token === 'inf' || token === 'infinity') {
+          const signAt = positions[index];
+          index = pos + 1;
+          return { op: 0, value: sign === '-' ? -Infinity : Infinity, token, at: positions[pos], sign, signAt };
+        }
         return expression();
       };
       const left = limit(), arg = limit();
       if (tokens[index++] !== ')') throw Error('Проверьте пределы интегрирования и скобки');
+      if (Math.abs(left.value) === Infinity && left.value === arg.value)
+        throw Error('Укажите разные пределы интегрирования для бесконечного интервала');
       return { ...scope, integral, left, arg };
     }
     function summation() {
@@ -237,6 +248,8 @@ function parseRow(text, functionNames, spatial = false, draft = false) {
       const first = index, at = positions[index], token = tokens[index++];
       let node;
       if (numeric(token)) node = { op: 0, value: +token };
+      else if (token === 'inf' || token === 'infinity')
+        throw Error('∞ можно указать только как отдельный предел интегрирования');
       else if (draft && token.endsWith('□')) node = {};
       else if (complex && token === 'i') node = { op: imaginary, value: 1 };
       else if (coordinate(token)) node = variable(token);

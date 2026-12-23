@@ -65,11 +65,13 @@ struct Panel {
 
 // Refine the panel contributing the largest estimated error. Bound memory
 // and work even for a pole or an integrand that oscillates on every scale.
-[[nodiscard, clang::noinline]] double adaptive(const auto& f, double a, double b, double tolerance) noexcept {
+[[nodiscard, clang::noinline]] double adaptive(const auto& f, double a, double b, double tolerance,
+                                              bool infinite_at_zero = false) noexcept {
     constexpr unsigned max_panels = 512;
     Panel panels[max_panels];
     panels[0] = estimate(f, a, b);
     Sum total{panels[0].value}, error{panels[0].error};
+    unsigned stalled = 0;
     for (unsigned count = 1; ; ++count) {
         if (!__builtin_isfinite(total.value) || !__builtin_isfinite(error.value)) return invalid;
         const double magnitude = __builtin_fabs(total.value);
@@ -83,6 +85,12 @@ struct Panel {
         const double mid = old.a + (old.b - old.a) * .5;
         if (mid == old.a || mid == old.b) return invalid;
         const auto l = estimate(f, old.a, mid), r = estimate(f, mid, old.b);
+        // A 1/x tail contributes the same error at every scale. Stop before
+        // overflow in e.g. x/(1+x²) can mimic convergence at enormous x.
+        if (infinite_at_zero && old.a == 0) {
+            stalled = l.error >= old.error * (1 - 1e-10) ? stalled + 1 : 0;
+            if (stalled >= 16) return invalid;
+        }
         panels[worst] = l;
         panels[count] = r;
         total.add(-old.value);
@@ -94,21 +102,7 @@ struct Panel {
     }
 }
 
-[[nodiscard]] double integrate(const auto& f, double lower, double upper,
-                               Rule rule, double parameter) noexcept {
-    if (!__builtin_isfinite(lower) || !__builtin_isfinite(upper) ||
-        !__builtin_isfinite(upper - lower)) return invalid;
-    const double a = lower < upper ? lower : upper, b = lower < upper ? upper : lower;
-    const double sign = lower < upper ? 1 : -1;
-    if (rule == Rule::kronrod) {
-        if (!(parameter >= 1e-12 && parameter <= .1)) return invalid;
-        return a == b ? 0 : sign * adaptive(f, a, b, parameter);
-    }
-    if (!(parameter >= 1 && parameter <= 100'000 && parameter == __builtin_floor(parameter)))
-        return invalid;
-    const auto n = static_cast<unsigned>(parameter);
-    if (rule == Rule::simpson && n % 2) return invalid;
-    if (a == b) return 0;
+[[nodiscard]] double uniform(const auto& f, double a, double b, Rule rule, unsigned n) noexcept {
     const double h = (b - a) / n;
     Sum sum;
     if (rule == Rule::midpoint) {
@@ -116,7 +110,7 @@ struct Panel {
             sum.add(f(a + (i + .5) * h));
             if (!__builtin_isfinite(sum.value)) return invalid;
         }
-        return sign * h * sum.value;
+        return h * sum.value;
     }
     const bool simpson = rule == Rule::simpson;
     sum.add((f(a) + f(b)) * (simpson ? 1. : .5));
@@ -125,7 +119,69 @@ struct Panel {
         sum.add(weight * f(a + i * h));
         if (!__builtin_isfinite(sum.value)) return invalid;
     }
-    return sign * (simpson ? h / 3 : h) * sum.value;
+    return (simpson ? h / 3 : h) * sum.value;
+}
+
+[[nodiscard]] double integrate(const auto& f, double lower, double upper,
+                               Rule rule, double parameter) noexcept {
+    if (__builtin_isnan(lower) || __builtin_isnan(upper)) return invalid;
+    unsigned n = 0;
+    if (rule == Rule::kronrod) {
+        if (!(parameter >= 1e-12 && parameter <= .1)) return invalid;
+    } else {
+        if (!(parameter >= 1 && parameter <= 100'000 && parameter == __builtin_floor(parameter)))
+            return invalid;
+        n = static_cast<unsigned>(parameter);
+        if (rule == Rule::simpson && n % 2) return invalid;
+    }
+    if (lower == upper) return __builtin_isfinite(lower) ? 0 : invalid;
+    const double a = lower < upper ? lower : upper, b = lower < upper ? upper : lower;
+    const double sign = lower < upper ? 1 : -1;
+    if (__builtin_isfinite(a) && __builtin_isfinite(b)) {
+        if (!__builtin_isfinite(b - a)) return invalid;
+        return sign * (n ? uniform(f, a, b, rule, n) : adaptive(f, a, b, parameter));
+    }
+
+    // x = origin ± ((1-t)/t)^2. The square smooths inverse-square-root
+    // singularities at the origin and tails decaying as |x|^(-3/2).
+    const auto ray = [&](double origin, double direction) {
+        const auto mapped = [&] [[clang::noinline]] (double t) {
+            const double r = (1 - t) / t;
+            return f(origin + direction * r * r) * (2 * r) / (t * t);
+        };
+        if (!n) return adaptive(mapped, 0, 1, parameter, true);
+
+        // Check for non-decaying r²|f| near each singular endpoint.
+        // This catches simple divergent powers, not all divergent integrals.
+        const auto endpoint = [&](bool infinity) {
+            const auto sample = [&](double distance) { return mapped(infinity ? distance : 1 - distance); };
+            const double h = 1. / (1024 * n);
+            const double first = sample(h), second = sample(2 * h);
+            if (!__builtin_isfinite(first) || !__builtin_isfinite(second) ||
+                (first != 0 && __builtin_fabs(first) * (1 - h) >=
+                               2 * __builtin_fabs(second) * (1 - 2 * h))) return invalid;
+            if (rule == Rule::midpoint) return 0.;
+            // Quadratic extrapolation from within the end panel keeps
+            // Simpson's fourth order for smooth transformed integrands.
+            const double d = .25 / n;
+            return 3 * (sample(d) - sample(2 * d)) + sample(3 * d);
+        };
+        // At a regular finite endpoint the Jacobian vanishes.
+        const double tail = endpoint(true);
+        const double start = __builtin_isfinite(f(origin)) ? 0 : endpoint(false);
+        if (!__builtin_isfinite(tail) || !__builtin_isfinite(start)) return invalid;
+        const auto closed = [&](double t) {
+            if (t == 0) return tail;
+            if (t == 1) return start;
+            return mapped(t);
+        };
+        return uniform(closed, 0, 1, rule, n);
+    };
+    if (__builtin_isfinite(a)) return sign * ray(a, 1);
+    if (__builtin_isfinite(b)) return sign * ray(b, -1);
+    // Never cancel divergent tails by integrating a symmetric pair.
+    const double left = ray(0, -1);
+    return __builtin_isfinite(left) ? sign * (left + ray(0, 1)) : invalid;
 }
 } // namespace quadrature
 } // namespace conum

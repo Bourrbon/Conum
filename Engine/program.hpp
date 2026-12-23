@@ -37,7 +37,7 @@ class Program {
     };
 
     struct Captures {
-        bool x, y, z, outer;
+        bool x, y, z, outer, infinite_lower, infinite_upper;
     };
 
 public:
@@ -94,6 +94,9 @@ private:
     [[nodiscard]] bool valid(unsigned start, unsigned end, bool diff, bool integral,
                              unsigned sums) noexcept {
         unsigned depth = 0;
+        // Only a literal infinity may open a ray. Preserve errors such as
+        // division by zero or exp overflow in a computed bound.
+        bool infinity[capacity];
         for (unsigned i = start; i < end; ++i) {
             const auto [op, argument] = instructions_[i];
             if (op == Op::constant || op == Op::axis_x || op == Op::axis_y || op == Op::axis_z ||
@@ -122,6 +125,8 @@ private:
                     // integral term in the Leibniz rule.
                     auto& inputs = captures_[i];
                     inputs = {};
+                    inputs.infinite_lower = infinity[depth - 3];
+                    inputs.infinite_upper = infinity[depth - 2];
                     for (unsigned j = i + 1; j <= i + length; ++j) {
                         const auto [key, level] = instructions_[j];
                         inputs.x |= key == Op::axis_x;
@@ -138,6 +143,7 @@ private:
             } else if (depth == 0) {
                 return false;
             }
+            infinity[depth - 1] = op == Op::constant && __builtin_isinf(argument);
         }
         return depth == 1;
     }
@@ -250,6 +256,8 @@ private:
                     const double upper = stack[--depth], lower = stack[--depth];
                     const double parameter = top;
                     const auto inputs = captures_[i];
+                    if ((!inputs.infinite_lower && !__builtin_isfinite(lower)) ||
+                        (!inputs.infinite_upper && !__builtin_isfinite(upper))) return __builtin_nan("");
                     const auto f = [&](double t) {
                         remaining_ -= static_cast<int>(length);
                         return exhausted() ? __builtin_nan("") :

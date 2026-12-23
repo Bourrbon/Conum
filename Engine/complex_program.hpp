@@ -51,25 +51,35 @@ inline auto Program::run_complex(unsigned start, unsigned end, Complex z, unsign
                 }
                 result = {{re.value, im.value}, {dr.value, di.value}};
             } else {
-                // Parameterize the straight segment once. Use the existing
-                // real quadratures for each component of f(t) dt.
                 const Dual upper = workspace_[--depth], lower = workspace_[--depth];
-                const Complex delta = upper.value - lower.value;
-                const Complex change = upper.slope - lower.slope;
+                const auto inputs = captures_[i];
+                const bool improper = inputs.infinite_lower || inputs.infinite_upper;
+                if (improper && (lower.value.im != 0 || upper.value.im != 0)) return invalid;
+                // Finite segments use z = origin + delta*u. Infinite bounds
+                // refer to the real axis, already parameterized by u.
+                const Complex origin = improper ? 0 : lower.value;
+                const Complex delta = improper ? 1 : upper.value - lower.value;
+                const Complex change = improper ? 0 : upper.slope - lower.slope;
+                const double a = improper ? lower.value.re : 0, b = improper ? upper.value.re : 1;
                 const auto rule = static_cast<Rule>(static_cast<unsigned>(op) - static_cast<unsigned>(midpoint));
                 if (last.value.im != 0) return invalid;
                 ++integrals_;
                 const auto integrate = [&](bool slope, bool imag) {
                     const auto f = [&](double u) {
-                        const auto t = body({lower.value+delta*u, lower.slope+change*u}, sums);
+                        const auto t = body({origin+delta*u, improper ? 0 : lower.slope+change*u}, sums);
                         const auto v = slope ? t.slope*delta + t.value*change : t.value*delta;
                         return imag ? v.im : v.re;
                     };
-                    return quadrature::integrate(f, 0, 1, rule, last.value.re);
+                    return quadrature::integrate(f, a, b, rule, last.value.re);
                 };
                 if (delta != 0) result.value = {integrate(false,false), integrate(false,true)};
-                if (current.slope != 0 || lower.slope != 0 || upper.slope != 0)
+                if (current.slope != 0 || lower.slope != 0 || upper.slope != 0) {
                     result.slope = {integrate(true,false), integrate(true,true)};
+                    if (improper && upper.slope != 0)
+                        result.slope = result.slope + body({upper.value, 0}, sums).value * upper.slope;
+                    if (improper && lower.slope != 0)
+                        result.slope = result.slope - body({lower.value, 0}, sums).value * lower.slope;
+                }
             }
             if (!result.value.finite() || !result.slope.finite()) return invalid;
             workspace_[depth++] = result;

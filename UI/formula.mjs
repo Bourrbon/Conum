@@ -65,9 +65,13 @@ function render(node, unwrap = false) {
   return result;
 }
 
-function content({ token, left, arg, second, separator, binder, body, prime, at, open, close, binderAt, partial }) {
+function content({ token, left, arg, second, separator, binder, body, prime, at, open, close, binderAt, partial, sign, signAt }) {
   const call = (child, a, b) => fence(child, a, b, open, close);
   switch (token) {
+    case 'inf': case 'infinity': {
+      const symbol = mark(upright('∞'), at, token.length);
+      return sign ? row(mark(op(sign === '-' ? '−' : '+'), signAt), symbol) : symbol;
+    }
     case '+': case '-': {
       const sign = mark(op(token === '+' ? '+' : '−'), at);
       if (!left) return row(sign, render(arg));
