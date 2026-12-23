@@ -22,3 +22,9 @@ Conum строит графики и вычисляет производные, 
 
 - `node build.mjs` — собрать HTML с готовым ядром WebAssembly.
 - `node build.mjs --wasm` — пересобрать ядро и HTML. Нужны `wasm-ld` и `clang++` с поддержкой C++26 и wasm32.
+
+## GitHub Pages
+
+В настройках репозитория выберите **Settings → Pages → Source → GitHub Actions**. При каждом push в `master` GitHub Actions собирает и публикует только `index.html`. Для ручного запуска выберите **Actions → Deploy Conum to GitHub Pages → Run workflow** и ветку `master`.
+
+После изменений в C++ пересоберите ядро локально и включите обновлённый `Engine/kernel.wasm` в коммит.
