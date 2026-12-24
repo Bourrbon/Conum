@@ -64,13 +64,48 @@ inline auto Program::run_complex(unsigned start, unsigned end, Complex z, unsign
                 const auto rule = static_cast<Rule>(static_cast<unsigned>(op) - static_cast<unsigned>(midpoint));
                 if (last.value.im != 0) return invalid;
                 ++integrals_;
+                const bool euler = inputs.euler_end && lower.slope == 0 && upper.slope == 0 &&
+                    ((a == 0 && b > 0) || (b == 0 && a > 0));
+                Dual exponent{};
+                Complex factor = 1, correction = 0;
+                if (euler) {
+                    // Keep s intact for the recurrence when s-1 rounds to -1.
+                    const unsigned end_power = inputs.euler_end;
+                    const bool minus_one = instructions_[end_power-1].op == subtract &&
+                        instructions_[end_power-2].op == constant && instructions_[end_power-2].argument == 1;
+                    exponent = run_complex(inputs.euler_start, end_power-(minus_one ? 2 : 0), z, sums, {}, current);
+                    const auto s = minus_one ? exponent.value : exponent.value+1;
+                    if (!(s.re > 0) || !s.finite()) return invalid;
+                    if (minus_one) exponent.value = s-1;
+                    // Integrate by parts twice near the singular endpoint.
+                    // The shifted density is smooth enough to resolve even
+                    // for Re(s) close to zero. Keep the chosen quadrature.
+                    if (rule == Rule::kronrod && s.re < 2) {
+                        factor = 1/(s*(s+1));
+                        correction = 1/s+1/(s+1);
+                        exponent.value = s+1;
+                        if (trace_) trace_->shifted = 1;
+                    }
+                }
                 const auto integrate = [&](bool slope, bool imag) {
                     const auto f = [&](double u) {
+                        if (euler) {
+                            if (--remaining_ < 0) return cx::nan;
+                            if (u == 0) return exponent.value.re > 0 ? 0. :
+                                exponent.value == 0 && !slope ? 1. : cx::nan;
+                            const double log_u = math::log(u);
+                            // Combine the powers before exponentiation so
+                            // neither factor overflows separately in the tail.
+                            auto v = factor*cx::exponential(exponent.value*log_u-u);
+                            if (slope) v = v*exponent.slope*(log_u-correction);
+                            return imag ? v.im : v.re;
+                        }
                         const auto t = body({origin+delta*u, improper ? 0 : lower.slope+change*u}, sums);
                         const auto v = slope ? t.slope*delta + t.value*change : t.value*delta;
                         return imag ? v.im : v.re;
                     };
-                    return quadrature::integrate(f, a, b, rule, last.value.re);
+                    return quadrature::integrate(f, a, b, rule, last.value.re,
+                        trace_ && !slope && trace_->imaginary == imag ? trace_ : nullptr);
                 };
                 if (delta != 0) result.value = {integrate(false,false), integrate(false,true)};
                 if (current.slope != 0 || lower.slope != 0 || upper.slope != 0) {
@@ -153,11 +188,16 @@ inline auto Program::run_complex(unsigned start, unsigned end, Complex z, unsign
                 case exp:  d = v*db; break;
                 case gamma: d = v*special::psi(b)*db; break;
                 case log_gamma: d = special::psi(b)*db; break;
-                case asin: d = db/cx::root(1-b*b); break;
-                case acos: d = -db/cx::root(1-b*b); break;
+                case asin: case acos:
+                    d = db/cx::root(1-b*b);
+                    if ((op == acos) != (b.im == 0 && b.re > 1)) d = -d;
+                    break;
                 case atan: d = db/(1+b*b); break;
                 case acot: d = -db/(1+b*b); break;
-                case asinh: d = db/cx::root(1+b*b); break;
+                case asinh:
+                    d = db/cx::root(1+b*b);
+                    if (b.re == 0 && b.im < -1) d = -d;
+                    break;
                 case acosh: d = db/(cx::root(b-1)*cx::root(b+1)); break;
                 case atanh: d = db/((1-b)*(1+b)); break;
                 case sinh: d = cx::cosine(cx::unit*b)*db; break;

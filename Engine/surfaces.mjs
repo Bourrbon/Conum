@@ -1,3 +1,5 @@
+import { limitOrbit } from 'scale';
+
 // One cyclic scale from -π to π, shared by both renderers, the legend and
 // the probe. Interpolate RGB, so the angle wrap never crosses the spectrum.
 export const phaseStops = [
@@ -41,23 +43,32 @@ function vertexColors(mesh, radius) {
 }
 
 // All surfaces share an orthographic view in units of the input radius.
-export function projection({ width, height, dpr, complex = false, realImag = false,
-  logX = false, logY = false, logZ = false }, { yaw, pitch, zoom, zoomY = zoom, zoomZ = zoom, focus = [0,0,0] }) {
-  const c = Math.cos(yaw), s = Math.sin(yaw), u = Math.cos(pitch), v = Math.sin(pitch);
-  const right = [c,s,0], up = [-s*v,c*v,u], depth = [s*u,-c*u,v];
+export function projection(view, orbit, top = Math.SQRT2) {
+  const { width, height, dpr, complex = false, realImag = false,
+    logX = false, logY = false, logZ = false } = view;
   const padding = Math.min(20, width*.045, height*.045);
   const legendRoom = complex && width < 680 && width >= 251 && height >= 155 ? 30 : 0;
-  const centerY = (height-legendRoom)/2;
-  // With no camera roll, the widest view spans a face diagonal. The tallest
-  // spans the cube diagonal. Fitting these once per viewport keeps rotation at a fixed scale.
-  const scale = Math.min((width-2*padding)/(2*Math.SQRT2), (height-legendRoom-2*padding)/(2*Math.sqrt(3)));
+  const available = height-legendRoom;
+  // The floor can project down by a full cube diagonal. Above the centre
+  // reserve only the rotation-invariant envelope of the mesh and axes.
+  const fit = extent => Math.min((width-2*padding)/(2*Math.SQRT2), (available-2*padding)/(extent+Math.sqrt(3)));
+  const scale = fit(top);
+  // The graduated floor flips above the origin when looking from below.
+  // Ease the shift around edge-on views without changing the scale.
+  const fixedAxes = view.fixedAxes !== false;
+  const side = fixedAxes || (complex && !realImag) ? 1 : Math.max(-1, Math.min(1, orbit.pitch*4));
+  const centerY = (available + side*scale*(top-Math.sqrt(3)))/2;
+  limitOrbit(orbit, view, fit(Math.SQRT2));
+  const { yaw, pitch, zoom, zoomY, zoomZ, focus = [0,0,0] } = orbit;
+  const c = Math.cos(yaw), s = Math.sin(yaw), u = Math.cos(pitch), v = Math.sin(pitch);
+  const right = [c,s,0], up = [-s*v,c*v,u], depth = [s*u,-c*u,v];
   const logs = [logX, logY, logZ];
-  const radii = [zoom, zoomY, zoomZ].map((z,i) => logs[i] ? Math.min(290, 2/z) : 5/z);
+  const radii = [zoom, zoomY, zoomZ].map((z,i) => (logs[i] ? 2 : 5)/z);
   const centers = [...focus];
   if (complex && !realImag && !logZ) centers[2] += radii[2];
   const radius = 5 / zoom; // Reference range of the imaginary color legend.
   const xy = (x, y, z) => [width/2 + scale*(c*x+s*y), centerY - scale*(-s*v*x+c*v*y+u*z)];
-  return { width, height, dpr, right, up, depth, radius, radii, centers, logs, scale, centerY, xy, complex, realImag };
+  return { width, height, dpr, right, up, depth, radius, radii, centers, logs, scale, centerY, xy, complex, realImag, fixedAxes };
 }
 
 const shader = `
@@ -447,8 +458,10 @@ export function surfaceRenderer(host, refresh) {
       const w = Math.round(v.width*v.dpr), h = Math.round(v.height*v.dpr);
       if (canvas.width !== w) canvas.width = w;
       if (canvas.height !== h) canvas.height = h;
-      if (!renderGPU) return rasterize(canvas.getContext('2d'), v, meshes);
-      try { renderGPU(v, meshes); } catch { restore(); }
+      if (renderGPU) {
+        try { renderGPU(v, meshes); } catch { restore(); return; }
+      } else rasterize(canvas.getContext('2d'), v, meshes);
+      return canvas;
     },
   };
 }

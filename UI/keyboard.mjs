@@ -39,7 +39,7 @@ export function setupKeyboard(resolveField, nextRow, addOperation) {
         a = Math.max(0, a-1);
       }
       insert = '';
-    } else if (wrap || ['sin','cos','tan','ln','gamma','√','('].includes(key)) {
+    } else if (wrap || ['sin','cos','tan','ln','gamma','√','(','conj','re','im','arg','abs'].includes(key)) {
       const prefix = key === '(' ? '' : key === '√' ? 'sqrt' : key;
       insert = prefix + '(' + selected + ')';
       jump = selected ? 0 : 1;
@@ -116,6 +116,7 @@ export function setupKeyboard(resolveField, nextRow, addOperation) {
   toggle.onclick = () => toggleKeys(keys.hidden);
   function setMode(mode) {
     const complex = mode === 'complex';
+    keys.querySelector('#complex-keys').hidden = !complex;
     axis = complex ? 'z' : 'x';
     const labels = { b: complex ? 'i' : 'b', c: complex ? 'f' : mode === '3d' ? 'z' : 'c',
       y: complex ? 'w' : 'y', x: axis, 'x²': axis+'²', 'xⁿ': axis+'ⁿ' };

@@ -39,7 +39,50 @@ class Program {
 
     struct Captures {
         bool x, y, z, outer, infinite_lower, infinite_upper;
+        unsigned euler_start, euler_end;
     };
+
+    // Recognize t^(s-1) exp(-t) after inlining. Only hoist a complete
+    // exponent independent of t. Keep all other products on the normal path.
+    void detect_euler(unsigned begin, unsigned end, Captures& inputs) noexcept {
+        using enum Op;
+        const auto local = [&](unsigned i) {
+            return instructions_[i].op == bound && instructions_[i].argument == 0;
+        };
+        const auto decay = [&](unsigned a, unsigned b, bool reciprocal) {
+            if (instructions_[b-1].op == power && instructions_[a].op == constant &&
+                instructions_[a].argument == 2.718281828459045) ++a;
+            else if (instructions_[b-1].op != exp) return false;
+            return local(a) && (reciprocal ? b-a == 2 : b-a == 3 && instructions_[a+1].op == negate);
+        };
+        const auto product = instructions_[end-1].op;
+        if (end-begin < 6 || (product != multiply && product != divide)) return;
+        for (unsigned n = 2; n <= 4; ++n) {
+            const bool reversed = instructions_[end-2].op == power && product == multiply &&
+                                  decay(begin, begin+n, false);
+            const unsigned a = reversed ? begin+n : begin, b = reversed ? end-1 : end-1-n;
+            if (b-a < 3 || !local(a) || instructions_[b-1].op != power ||
+                (!reversed && !decay(b, end-1, product == divide))) continue;
+            // The exponent may contain a scalar, z or an outer derivative
+            // variable, but no nested scopes or references to the local t.
+            unsigned depth = 0;
+            for (unsigned j = a+1; j < b-1; ++j) {
+                const auto op = instructions_[j].op;
+                if (local(j) || (op >= derivative && op <= sum)) return;
+                if (op == constant || op == axis_x || op == axis_y || op == axis_z ||
+                    op == imaginary || op == index || op == bound) ++depth;
+                else if (op >= add && op <= power) {
+                    if (depth < 2) return;
+                    --depth;
+                } else if (!depth) return;
+            }
+            if (depth == 1) {
+                inputs.euler_start = a+1;
+                inputs.euler_end = b-1;
+            }
+            return;
+        }
+    }
 
 public:
     static constexpr unsigned capacity = 256;
@@ -50,6 +93,7 @@ public:
     [[nodiscard]] bool load(const Input& input, unsigned length, bool complex) noexcept {
         size_ = 0;
         complex_ = complex;
+        complex_ray_ = false;
         if (length > capacity) return false;
 
         for (unsigned i = 0; i < length; ++i) {
@@ -68,7 +112,8 @@ public:
 
     // A variable integration limit may require thousands of integrals per
     // frame. Stop a pathological curve instead of blocking the editor.
-    void begin_batch() noexcept {
+    void begin_batch(quadrature::Trace* trace = nullptr) noexcept {
+        trace_ = trace;
         // Ordinary integrals live for one plot. Separate scalar evaluations
         // (including the integration timer) must still do the actual work.
         ++epoch_;
@@ -76,6 +121,7 @@ public:
         integrals_ = 0;
     }
     [[nodiscard]] unsigned integrals() const noexcept { return integrals_; }
+    [[nodiscard]] bool complex_ray() const noexcept { return complex_ray_; }
     [[nodiscard]] bool exhausted() const noexcept { return remaining_ < 0; }
 
     [[nodiscard]] double operator()(double x, double y = 0, double z = 0) const noexcept {
@@ -128,6 +174,10 @@ private:
                     inputs = {};
                     inputs.infinite_lower = infinity[depth - 3];
                     inputs.infinite_upper = infinity[depth - 2];
+                    if (complex_ && (inputs.infinite_lower || inputs.infinite_upper)) {
+                        complex_ray_ = true;
+                        detect_euler(i+1, i+1+length, inputs);
+                    }
                     for (unsigned j = i + 1; j <= i + length; ++j) {
                         const auto [key, level] = instructions_[j];
                         inputs.x |= key == Op::axis_x;
@@ -270,7 +320,7 @@ private:
                     };
                     const auto integrate = [&] {
                         ++integrals_;
-                        return quadrature::integrate(f, lower, upper, rule, parameter);
+                        return quadrature::integrate(f, lower, upper, rule, parameter, trace_);
                     };
                     if (sums <= 1 && !inputs.outer) {
                         // The integration variable is local. Only free axes and
@@ -376,6 +426,7 @@ private:
     // can share one bounded workspace even for deeply nested sums.
     mutable Dual workspace_[capacity]{};
     bool complex_ = false;
+    bool complex_ray_ = false;
     [[nodiscard]] Dual run_complex(unsigned start, unsigned end, Complex z, unsigned sums,
                                    Dual current, Dual outer) const noexcept;
 
@@ -417,6 +468,7 @@ private:
     unsigned size_ = 0;
     mutable int remaining_ = 0;
     mutable unsigned integrals_ = 0;
+    quadrature::Trace* trace_ = nullptr;
 };
 
 } // namespace conum

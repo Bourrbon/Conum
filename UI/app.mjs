@@ -2,7 +2,7 @@ import { solveRows } from 'expression';
 import { createKernel } from 'wasm';
 import { formatComplex } from 'grid';
 import { icon, hydrateIcons } from 'icons';
-import { createPlot } from 'plot';
+import { createPlot, initialCamera, sectionNames } from 'plot';
 import { setupKeyboard } from 'keyboard';
 import { setupPanel } from 'panel';
 import { setupReorder } from 'reorder';
@@ -43,7 +43,7 @@ const darkPalette = ['#76a2ff', '#ff727d', '#36d3ac', '#be93ff', '#ffaf56', '#cd
 const curveColor = color => darkTheme.checked ? darkPalette[palette.indexOf(color)] ?? color : color;
 const programs = new WeakMap();
 const sliders = setupSliders(remember, refresh);
-const calculus = setupCalculus(remember, refresh);
+const calculus = setupCalculus(remember, refresh, kernel);
 const realImagView = () => state.mode === 'complex' && state.realImag === true;
 const colorSetting = () => realImagView() ? 'imaginaryColor' : 'phase';
 function colorIndicator(el, enabled) {
@@ -55,12 +55,13 @@ function activeCurves() {
   const curves = [];
   for (const row of state.rows) {
     const result = programs.get(row);
-    if (state.mode !== '2d' && result?.code && row.transparency === 100) continue;
+    if (state.mode !== '2d' && !state.section && result?.code && row.transparency === 100) continue;
     if (row.visible && (result?.code || result?.interval)) curves.push({
       interval: result.interval,
       opacity: (100 - (row.transparency ?? 0)) / 100,
       color: curveColor(row.color), width: row.width, lineType: row.lineType,
-      code: result.code, implicit: result.kind === 'implicit',
+      code: result.code, implicit: result.kind === 'implicit' || state.section?.axis === 2,
+      surfaceImplicit: result.kind === 'implicit',
       complex: state.mode === 'complex', phase: state.mode === 'complex' && row[colorSetting()] !== false,
       report: result.report,
     });
@@ -311,7 +312,7 @@ $('#png').onclick = () => { plot.exportPNG(blob => download(blob, 'png')); modal
 function showStyle(row, el) {
   const popup = $('#style-menu'), colors = $('#palette'), widths = $('#weights');
   const types = $('#line-types'), picker = $('#custom-color');
-  const surface = state.mode !== '2d' && !!programs.get(row)?.code;
+  const surface = state.mode !== '2d' && !state.section && !!programs.get(row)?.code;
   const complex = surface && state.mode === 'complex';
   popup.querySelector('h2').textContent = surface ? 'Цвет поверхности' : 'Цвет линии';
   $('#phase-style').hidden = !complex;
@@ -461,8 +462,8 @@ function update(row, el, result) {
   el.classList.toggle('muted', plotRow && !row.visible);
   const style = el.querySelector('.style');
   color.hidden = style.hidden = !plotRow;
-  style.title = state.mode !== '2d' && result.code ? 'Цвет, прозрачность и сетка поверхности' : 'Цвет, тип и толщина линии';
-  colorIndicator(el, state.mode === 'complex' && !!result.code && row[colorSetting()] !== false);
+  style.title = state.mode !== '2d' && !state.section && result.code ? 'Цвет, прозрачность и сетка поверхности' : 'Цвет, тип и толщина линии';
+  colorIndicator(el, state.mode === 'complex' && !state.section && !!result.code && row[colorSetting()] !== false);
   color.setAttribute('aria-pressed', row.visible);
   color.title = row.visible ? 'Скрыть график' : 'Показать график';
   color.setAttribute('aria-label', color.title);
@@ -593,12 +594,64 @@ function insertRows(index, sources, focus = true, record = true) {
   return input;
 }
 function addRow() { return insertRows(state.rows.length, ['']); }
+const sectionAxis = $('#section-axis'), sectionValue = $('#section-value');
+const component = $('#section-component'), sectionToggle = $('#section-toggle');
 function modeControls() {
-  $('#complex-views').hidden = state.mode !== 'complex';
+  const complex = state.mode === 'complex', section = state.section;
+  $('#complex-views').hidden = !complex || !!section;
+  sectionToggle.hidden = state.mode === '2d';
+  sectionToggle.setAttribute('aria-pressed', !!section);
+  $('#section-controls').hidden = !section;
+  if (section) {
+    sectionNames(section).forEach((name,i) => { sectionAxis.options[i].textContent = name; });
+    sectionAxis.value = section.axis;
+    sectionValue.value = section.fixed;
+    sectionValue.setAttribute('aria-invalid', 'false');
+    component.hidden = !complex;
+    component.value = section.component;
+  }
   for (const button of document.querySelectorAll('#complex-views button'))
     button.setAttribute('aria-pressed', (button.dataset.view === 'cartesian') === realImagView());
   keyboard.setMode(state.mode);
 }
+function changeSection(next) {
+  remember();
+  if (next) state.section = next;
+  else delete state.section;
+  plot.setMode(state.mode, state.realImag, next);
+  modeControls();
+  refresh();
+}
+sectionToggle.onclick = () => changeSection(state.section ? undefined : {
+  axis: 1, fixed: 0, component: state.mode === 'complex' ? (realImagView() ? 1 : 3) : 0,
+  camera: initialCamera(),
+});
+$('#section-close').onclick = () => changeSection();
+sectionAxis.onchange = () => changeSection({ ...state.section, axis: +sectionAxis.value, camera: initialCamera() });
+component.onchange = () => changeSection({ ...state.section, component: +component.value });
+sectionValue.oninput = () => {
+  const raw = sectionValue.value.trim().replace(',', '.').replace('−','-');
+  const fixed = Number(raw);
+  const valid = !!raw && Number.isFinite(fixed);
+  sectionValue.setAttribute('aria-invalid', !valid);
+  if (!valid || fixed === state.section.fixed) return;
+  remember(sectionValue);
+  state.section.fixed = fixed;
+  plot.redraw();
+  saveSoon();
+};
+sectionValue.onblur = () => {
+  if (state.section) sectionValue.value = state.section.fixed;
+  sectionValue.setAttribute('aria-invalid','false');
+};
+sectionValue.onkeydown = e => {
+  if (e.key === 'Enter' || e.key === 'Escape') sectionValue.blur();
+  if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+  e.preventDefault();
+  const step = e.shiftKey ? 1 : .1;
+  sectionValue.value = +(state.section.fixed + (e.key === 'ArrowUp' ? step : -step)).toPrecision(15);
+  sectionValue.oninput();
+};
 for (const button of document.querySelectorAll('#complex-views button')) button.onclick = () => {
   const next = button.dataset.view === 'cartesian';
   if (realImagView() === next) return;
@@ -609,8 +662,9 @@ for (const button of document.querySelectorAll('#complex-views button')) button.
   refresh();
 };
 for (const button of document.querySelectorAll('[data-mode]')) button.onclick = () => {
-  if (button.dataset.mode === state.mode) return;
+  if (button.dataset.mode === state.mode && !state.section) return;
   remember();
+  delete state.section;
   state.mode = button.dataset.mode;
   plot.setMode(state.mode, state.realImag);
   modeControls();

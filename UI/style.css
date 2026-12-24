@@ -226,6 +226,16 @@ h1 { font-size: 18px; font-weight: 600; letter-spacing: -.3px; }
 .integral select:hover, .integral label:hover { border-color: var(--subtle); }
 .integral label span { font: italic 16px/1 var(--math); color: var(--muted); }
 .integral input { border: none; background: none; outline: none; min-width: 0; width: 100%; padding: 0; }
+.quadrature { grid-column: 1 / -1; min-width: 0; font-size: 12px; }
+.quadrature summary { color: var(--accent); cursor: pointer; width: fit-content; padding: 2px 0; }
+.quadrature[open] { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 6px 9px; }
+.quadrature .slice { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
+.quadrature .slice:not(:empty) { margin-top: 6px; }
+.quadrature .slice :is(label, select) { height: 27px; padding: 0 5px; }
+.quadrature .slice input { width: 47px; font-variant-numeric: tabular-nums; }
+.quadrature svg { display: block; width: 100%; max-height: 260px; color: var(--secondary); }
+.quadrature .caption { color: var(--muted); line-height: 1.45; }
+.quadrature input[type=range] { accent-color: var(--accent); cursor: ew-resize; }
 .calculus .reading { display: flex; align-items: center; flex-wrap: wrap; gap: 3px 6px; }
 .calculus .reading:has(.timings[hidden] + .result[hidden]) { display: none; }
 .calculus .result { margin: 0 0 0 auto; max-width: 100%; overflow-wrap: anywhere; }
@@ -290,7 +300,9 @@ h1 { font-size: 18px; font-weight: 600; letter-spacing: -.3px; }
   border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 1px 2px #17274b08;
 }
 #keys button.math { font: 19px/1 var(--math); }
-#keys:has(#trig-keys:not([hidden])) > button { display: none; }
+#complex-keys { display: contents; }
+#complex-keys i { text-decoration: overline; }
+#keys:has(#trig-keys:not([hidden])) > :is(button,#complex-keys) { display: none; }
 #trig-keys { display: grid; grid-column: 1 / -1; grid-template-columns: repeat(4, minmax(0,1fr)); gap: inherit; }
 #trig-keys button:nth-child(4n+2), #trig-keys button:nth-child(4n) { background: var(--function-key); }
 #keys #add-integral { font-size: 24px; }
@@ -310,6 +322,20 @@ h1 { font-size: 18px; font-weight: 600; letter-spacing: -.3px; }
 .dimensions button:hover { background: var(--hover); }
 .dimensions button[aria-pressed=true] { background: var(--pale); color: var(--accent); }
 .dimensions [data-mode=complex] { width: 56px; }
+.dimensions #section-toggle { width: 54px; }
+#section-controls {
+  position: absolute; top: 66px; left: 20px; display: flex; gap: 5px; align-items: center;
+  padding: 4px; font-size: 13px; color: var(--secondary); max-width: calc(100% - 88px); flex-wrap: wrap;
+}
+#section-controls :is(select,input) {
+  background: var(--hover); border: 1px solid transparent; border-radius: 6px; min-width: 0;
+  padding: 0 4px; color: var(--text); height: 30px; font: inherit;
+}
+#section-controls input { width: 78px; font-variant-numeric: tabular-nums; touch-action: auto; }
+#section-controls input[aria-invalid=true] { border-color: var(--danger); }
+#section-controls select { cursor: pointer; }
+#section-close { width: 28px; height: 30px; }
+#section-close:hover { background: var(--hover); }
 #complex-views { top: 66px; width: 152px; }
 #complex-views button { flex: 1; font-size: 13px; white-space: nowrap; }
 .color.cartesian[aria-pressed=true] {
@@ -434,6 +460,8 @@ kbd, code { padding: 2px 6px; border-radius: 4px; background: var(--pale); color
   .dimensions { top: 10px; left: 10px; }
   .dimensions button { width: 38px; height: 28px; }
   #complex-views { top: 52px; width: 144px; }
+  #section-controls { top: 52px; left: 10px; max-width: calc(100% - 62px); gap: 3px; }
+  #section-controls input { width: 62px; }
   .collapsed:not(.expanded) .dimensions { left: 54px; }
 }
 @container (height < 230px) {

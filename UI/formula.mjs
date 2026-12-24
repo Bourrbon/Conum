@@ -102,6 +102,12 @@ function content({ token, left, arg, second, separator, binder, body, prime, at,
       return row(group ? fence(base) : base, mark(delimiter('!', false), at));
     }
     case 'gamma': return row(mark(upright('Γ'), at, token.length), call(render(arg)));
+    case 'conj': case 'conjugate': case 'overline': {
+      const bar = mark(delimiter('¯'), at, token.length);
+      const result = math('mover', render(arg, true), bar);
+      result.setAttribute('accent', 'true');
+      return result;
+    }
     case 'sqrt': return mark(math('msqrt', render(arg, true)), at, token.length);
     case '|': case 'abs': return call(render(arg), '|', '|');
     case 'floor': return call(render(arg), '⌊', '⌋');
@@ -132,7 +138,8 @@ function content({ token, left, arg, second, separator, binder, body, prime, at,
   if (/^[\d.]/.test(token)) return number(token, at);
   if (prime) return row(identifier(token, at, mark(op('′'), open - 1)), call(render(arg)));
   if (arg?.token === undefined) return identifier(token, at);
-  const name = token === 'log2' ? math('msub', mark(upright('log'), at, 3), mark(math('mn', '2'), at+3)) :
+  const name = token === 'log2' || token === 'log10' ?
+    math('msub', mark(upright('log'), at, 3), mark(math('mn', token.slice(3)), at+3, token.length-3)) :
     token.length > 1 && !token.includes('_') ? mark(upright(token), at, token.length) : identifier(token, at);
   return row(name, call(second ? row(render(arg), mark(op(';'), separator), render(second)) : render(arg)));
 }

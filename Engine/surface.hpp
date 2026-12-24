@@ -34,16 +34,19 @@ class Surface {
         indices[index_count++] = a; indices[index_count++] = c; indices[index_count++] = d;
     }
 
-    static constexpr unsigned n = 129;
+    static constexpr unsigned max_side = 129;
     void height_field(const Program& f, Box box, bool complex, bool real_imag) noexcept {
-        constexpr double h = 2. / (n - 1);
+        // Each improper complex integral can require thousands of samples.
+        // Spend the frame budget on convergence, keeping an exact centre node.
+        const unsigned n = f.complex_ray() ? 65 : max_side;
+        const double h = 2. / (n - 1);
         const auto height = [&](double x, double y, unsigned k) {
             x = box.x.value(x);
             y = box.y.value(y);
             if (!complex) return box.z.position(f(x, y));
             const auto value = f.complex(x, y);
             if (!value.finite()) return cx::nan;
-            if (k < n*n) colors[k] = static_cast<float>(real_imag ? value.im : value.angle());
+            if (k < n*n) colors[k] = real_imag ? value.im : value.angle();
             return box.z.position(real_imag ? value.re : value.magnitude());
         };
         for (unsigned j = 0; j < n; ++j)
@@ -144,7 +147,7 @@ class Surface {
 
 public:
     Vertex vertices[capacity];
-    float colors[n*n];
+    double colors[max_side*max_side];
     unsigned indices[capacity * 6];
     unsigned vertex_count, index_count;
     bool overflow;

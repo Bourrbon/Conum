@@ -8,7 +8,7 @@ namespace conum {
 // the same screen-space segments as the explicit function sampler.
 class Contour {
 public:
-    constexpr Contour(const Program& field, Viewport view, Sampler::Output& output) noexcept
+    constexpr Contour(PlaneFunction field, Viewport view, Sampler::Output& output) noexcept
         : field_{field}, view_{view}, output_{output} {}
 
     [[nodiscard]] unsigned run() noexcept {
@@ -24,7 +24,7 @@ public:
 
 private:
     static constexpr unsigned max_columns = 2048;
-    const Program& field_;
+    PlaneFunction field_;
     Viewport view_;
     Sampler::Output& output_;
     unsigned count_ = 0;

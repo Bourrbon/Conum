@@ -1,5 +1,6 @@
 import { defaultIntegral, finiteValue } from 'expression';
 import { icon } from 'icons';
+import { setupPreview } from 'preview';
 
 const duration = new Intl.NumberFormat('ru-RU', { maximumSignificantDigits: 2 });
 function timeText(ms) {
@@ -7,7 +8,7 @@ function timeText(ms) {
   return '≈ ' + (ms < 1 ? duration.format(ms * 1000) + ' мкс' : duration.format(ms) + ' мс');
 }
 
-export function setupCalculus(remember, refresh) {
+export function setupCalculus(remember, refresh, kernel) {
   const caches = new WeakMap();
   function options(row) {
     if (!caches.has(row)) caches.set(row, []);
@@ -15,6 +16,7 @@ export function setupCalculus(remember, refresh) {
   }
   function control(row, index) {
     const el = document.querySelector('#integral').content.firstElementChild.cloneNode(true);
+    el.preview = setupPreview(el.querySelector('details'), kernel);
     const select = el.querySelector('select'), input = el.querySelector('input');
     function change(key, value) {
       remember(key === 'method' ? undefined : input);
@@ -54,6 +56,7 @@ export function setupCalculus(remember, refresh) {
         'Число разбиений от 1 до 100 000' + (method === 'simpson' ? ', только чётные' : '');
       const value = adaptive ? tolerance : intervals;
       if (input.value !== value) input.value = value;
+      panel.preview(result.timings[i], method);
     }
     function showTime(timing, index, prefix) {
       if (!finiteValue(timing?.value)) return;

@@ -44,11 +44,18 @@ inline Complex operator/(Complex a, Complex b) noexcept {
 }
 inline Complex root(Complex a) noexcept {
     if (a == 0) return 0;
-    const double t = __builtin_sqrt(a.magnitude()*.5 + __builtin_fabs(a.re)*.5);
+    const double r = __builtin_fabs(a.re), i = __builtin_fabs(a.im);
+    const double scale = r > i ? r : i;
+    const Complex normal{r/scale, i/scale};
+    const double t = __builtin_sqrt(scale)*__builtin_sqrt((normal.magnitude()+normal.re)*.5);
     if (a.re >= 0) return {t, a.im/(2*t)};
     return {__builtin_fabs(a.im)/(2*t), a.im < 0 ? -t : t};
 }
-inline Complex logarithm(Complex a) noexcept { return {math::log(a.magnitude()), a.angle()}; }
+inline Complex logarithm(Complex a) noexcept {
+    const double r = a.magnitude();
+    if (__builtin_isfinite(r)) return {math::log(r), a.angle()};
+    return {math::log((a*.5).magnitude()) + .6931471805599453, a.angle()};
+}
 inline Complex exponential(Complex a) noexcept {
     const double scale = math::exp(a.re);
     return {scale*math::cos(a.im), scale*math::sin(a.im)};
@@ -86,13 +93,19 @@ inline Complex arcsine(Complex a) noexcept {
     if (a.im == 0) {
         if (__builtin_fabs(a.re) <= 1) return math::asin(a.re);
         const double sign = a.re > 0 ? 1 : -1;
-        return {sign*pi*.5, -sign*math::acosh(__builtin_fabs(a.re))};
+        // A zero imaginary part selects the upper side of both real cuts.
+        return {sign*pi*.5, math::acosh(__builtin_fabs(a.re))};
     }
+    if (__builtin_fabs(a.re) > 1e150 || __builtin_fabs(a.im) > 1e150)
+        return {math::atan2(a.re,__builtin_fabs(a.im)),
+                (a.im > 0 ? 1 : -1)*(logarithm(a).re+.6931471805599453)};
     // Use the odd symmetry in the lower half-plane to avoid cancellation.
     if (a.im > 0) return unit*logarithm(root(1-a*a) - unit*a);
     return -unit*logarithm(root(1-a*a) + unit*a);
 }
 inline Complex arctangent(Complex a) noexcept {
+    // On the imaginary cuts approach from positive real values.
+    if (a.re == 0 && __builtin_fabs(a.im) > 1) return {pi*.5, math::atanh(1/a.im)};
     return Complex{0,.5}*(logarithm(1-unit*a) - logarithm(1+unit*a));
 }
 inline Complex arccotangent(Complex a) noexcept {
@@ -102,6 +115,8 @@ inline Complex arccotangent(Complex a) noexcept {
 }
 inline Complex arsinh(Complex a) noexcept {
     if (a.im == 0) return math::asinh(a.re);
+    if (a.re == 0 && __builtin_fabs(a.im) > 1)
+        return {math::acosh(__builtin_fabs(a.im)), a.im > 0 ? pi*.5 : -pi*.5};
     return -unit*arcsine(unit*a);
 }
 inline Complex arcosh(Complex a) noexcept {
@@ -116,7 +131,7 @@ inline Complex arcosh(Complex a) noexcept {
 inline Complex artanh(Complex a) noexcept {
     if (a.im == 0) {
         if (__builtin_fabs(a.re) <= 1) return math::atanh(a.re);
-        return {math::atanh(1/a.re), a.re > 0 ? -pi*.5 : pi*.5};
+        return {math::atanh(1/a.re), pi*.5};
     }
     return .5*(logarithm(1+a) - logarithm(1-a));
 }

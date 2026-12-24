@@ -2,7 +2,7 @@
 const binary = { '+': 2, '-': 3, '*': 4, '/': 5, '^': 6 };
 const gamma = 43, logGamma = 44;
 const functions = {
-  sin: 8, cos: 9, tan: 10, sqrt: 11, abs: 12, ln: 13, log: 14, exp: 15,
+  sin: 8, cos: 9, tan: 10, sqrt: 11, abs: 12, ln: 13, log: 14, log10: 14, exp: 15,
   asin: 16, acos: 17, atan: 18, floor: 19, ceil: 20, round: 21, sign: 22,
   sinh: 23, cosh: 24, tanh: 25, cot: 26, log2: 27, gamma, fact: gamma, factorial: gamma,
   acot: 45, asinh: 46, acosh: 47, atanh: 48,
@@ -35,7 +35,7 @@ const derivative = 29;
 const sum = 34, local = 35, axisZ = 36;
 const bound = 37;
 const imaginary = 38;
-const complexFunctions = { ...functions, re: 39, im: 40, arg: 41, conj: 42 };
+const complexFunctions = { ...functions, re: 39, im: 40, arg: 41, conj: 42, conjugate: 42, overline: 42 };
 const coordinates = { x: 1, y: 28, z: axisZ };
 const implicitAxis = symbol => ({ op: coordinates[symbol], symbol });
 const isIntegral = op => op > derivative && op < sum;
@@ -106,7 +106,7 @@ const pattern = new RegExp(
 
 const numeric = part => /^[\d.]/.test(part);
 
-const complexPattern = new RegExp('conj|arg|re|im|' + pattern.source, 'g');
+const complexPattern = new RegExp('conjugate|conj|overline|arg|re|im|' + pattern.source, 'g');
 function tokenize(source, positions, offset = 0, draft = false, complex = false) {
   const tokens = [];
   for (const match of source.matchAll(complex ? complexPattern : pattern)) {
@@ -166,7 +166,7 @@ function parseRow(text, functionNames, spatial = false, draft = false) {
     function variable(name) {
       // x and y are shorthand for projections of the same complex input.
       // This also keeps f(1+i) correct when f was written using x or y.
-      if (complex && (name === 'x' || name === 'y')) {
+      if (complex && (name === 'x' || name === 'y') && !locals.some(item => item.name === name)) {
         axes.add('z');
         return { op: name === 'x' ? builtins.re : builtins.im, arg: implicitAxis('z') };
       }
@@ -196,13 +196,13 @@ function parseRow(text, functionNames, spatial = false, draft = false) {
         (coordinate(candidate) || (parameter(candidate) && tokens.slice(index, end).includes(candidate)));
       const explicit = !alias && (integrate ? separators.length === 3 : separators.length === 2 || namedAxis);
       let binder = alias ? token.at(-1) : explicit ? candidate : undefined;
-      if (complex && (binder === 'x' || binder === 'y'))
+      if (complex && !integrate && (binder === 'x' || binder === 'y'))
         throw Error('Для комплексной функции укажите z или локальную переменную');
       if (explicit && (!(coordinate(binder) || parameter(binder)) || ![';', ')'].includes(tokens[end + 2])))
         throw Error('Укажите переменную вторым аргументом, например y');
       const outer = axes;
       axes = new Set();
-      const named = binder && !coordinate(binder);
+      const named = binder && (!coordinate(binder) || (complex && binder !== 'z'));
       if (named) locals.push({ name: binder, op: bound });
       const body = expression();
       if (named) locals.pop();
@@ -499,6 +499,27 @@ function dynamic(code, start = 0, end = code.length, sums = 0, scopes = 0) {
 export const finiteValue = value => Number.isFinite(value) ||
   (Number.isFinite(value?.re) && Number.isFinite(value?.im));
 
+// A preview runs one integral in isolation. Expose references to enclosing
+// sums and derivatives without changing the instructions of the graph.
+function previewParameters(code, locals, scopes) {
+  const parameters = new Map();
+  function collect(start, end, sums, depth) {
+    for (let i=start; i<end; i+=2) {
+      const op = code[i], arg = code[i+1];
+      if (op >= derivative && op <= sum) {
+        collect(i+2, i+2+2*arg, sums+(op === sum), depth+(op !== sum));
+        i += 2*arg;
+      } else if ((op === local && arg >= sums) || (op === bound && arg >= depth)) {
+        const name = op === local ? locals.at(sums-arg-1) : scopes.at(depth-arg-1);
+        if (!parameters.has(name)) parameters.set(name, []);
+        parameters.get(name).push(i);
+      }
+    }
+  }
+  collect(0,code.length,0,0);
+  return [...parameters];
+}
+
 function measure(code, evaluate, saved) {
   if (saved && saved.complex === evaluate.complex && code.length === saved.code.length &&
       code.every((v, i) => Object.is(v, saved.code[i])))
@@ -651,7 +672,9 @@ function encode(root, bindings, { integrals = [], cache = [] } = {}, evaluate, t
           throw Error('Интеграл не вычислен. Проверьте область определения, пределы и сходимость.');
         return constant(code, timing.value);
       }
-      if (index !== undefined && timings) timings[index] = { variable: true };
+      if (index !== undefined && timings)
+        timings[index] = { variable: true, code: new Float64Array(args), complex: evaluate.complex,
+          parameters: previewParameters(args, locals, scopes) };
       return append(code, args);
     }
     if (node.name) {

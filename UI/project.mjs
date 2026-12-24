@@ -76,13 +76,12 @@ export function parseProject(text) {
     return row;
   });
   const { x, y, zoom } = value.camera;
-  check([x,y,zoom].every(Number.isFinite) && Math.abs(x) <= 1e8 && Math.abs(y) <= 1e8 &&
-        zoom >= 1e-4 && zoom <= 1e5);
+  check([x,y,zoom].every(Number.isFinite) && zoom > 0);
   state.camera = { x, y, zoom };
   function readZoom(source, target, key) {
     const n = source[key];
     if (n === undefined) return;
-    check(Number.isFinite(n) && n >= 1e-4 && n <= 1e5);
+    check(Number.isFinite(n) && n > 0);
     target[key] = n;
   }
   readZoom(value.camera, state.camera, 'zoomY');
@@ -94,27 +93,33 @@ export function parseProject(text) {
     check(typeof value.realImag === 'boolean');
     state.realImag = value.realImag;
   }
+  if (value.section !== undefined) {
+    const { axis, fixed, component, camera } = value.section;
+    check(state.mode !== '2d' && [0,1,2].includes(axis) && Number.isFinite(fixed));
+    check(state.mode === 'complex' ? [1,2,3,4].includes(component) : component === 0);
+    check([camera.x,camera.y,camera.zoom].every(Number.isFinite) && camera.zoom > 0);
+    state.section = { axis, fixed, component, camera: { x: camera.x, y: camera.y, zoom: camera.zoom } };
+    readZoom(camera, state.section.camera, 'zoomY');
+  }
   for (const key of ['orbit','reOrbit']) {
     if (value[key] === undefined) continue;
     const { yaw, pitch, zoom } = value[key];
     check([yaw,pitch,zoom].every(Number.isFinite) && Math.abs(yaw) <= 2*Math.PI &&
-      Math.abs(pitch) <= 1.56 && zoom >= 1e-4 && zoom <= 1e5);
+      Math.abs(pitch) <= 1.56 && zoom > 0);
     state[key] = { yaw, pitch, zoom };
     const { focus } = value[key];
     if (focus !== undefined) {
-      check(Array.isArray(focus) && focus.length === 3 && focus.every((n,i) =>
-        Number.isFinite(n) && Math.abs(n) <= (value.settings[['logX','logY','logZ'][i]] ? 300 : 1e8)));
+      check(Array.isArray(focus) && focus.length === 3 && focus.every(Number.isFinite));
       state[key].focus = focus;
     }
     readZoom(value[key], state[key], 'zoomY');
     readZoom(value[key], state[key], 'zoomZ');
   }
   for (const key of Object.keys(state.settings)) {
-    if (key.startsWith('log') && value.settings[key] === undefined) continue;
+    if ((key.startsWith('log') || key === 'fixedAxes' || key === 'transparentAxes') &&
+        value.settings[key] === undefined) continue;
     check(typeof value.settings[key] === 'boolean');
     state.settings[key] = value.settings[key];
   }
-  if (state.settings.logX) check(Math.abs(x) <= 300);
-  if (state.settings.logY) check(Math.abs(y) <= 300);
   return state;
 }

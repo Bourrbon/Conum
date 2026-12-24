@@ -70,6 +70,14 @@
           <button data-key="gamma" title="Гамма-функция" aria-label="Гамма-функция">Γ</button>
           <button data-key="!" title="Факториал" aria-label="Факториал">!</button>
           <button data-key="∞" title="Бесконечный предел интегрирования" aria-label="Бесконечность">∞</button>
+          <div id="complex-keys" hidden>
+            <button data-key="conj" title="Комплексное сопряжение" aria-label="Комплексное сопряжение"><i>z</i></button>
+            <button data-key="re" title="Действительная часть">Re</button>
+            <button data-key="im" title="Мнимая часть">Im</button>
+            <button data-key="abs" title="Модуль">|z|</button>
+            <button data-key="arg" title="Аргумент">arg</button>
+            <button data-key=";" title="Разделитель аргументов">;</button>
+          </div>
         </div>
       </section>
     </aside>
@@ -88,6 +96,20 @@
         <button data-mode="2d" aria-pressed="true" title="Координатная плоскость">2D</button>
         <button data-mode="3d" aria-pressed="false" title="Поверхности в пространстве">3D</button>
         <button data-mode="complex" aria-pressed="false" aria-label="Комплексный режим 3D" title="Комплексные функции">3D ℂ</button>
+        <button id="section-toggle" aria-pressed="false" aria-controls="section-controls" title="Срез поверхности" hidden>Срез</button>
+      </div>
+      <div id="section-controls" class="float" role="group" aria-label="Параметры среза" hidden>
+        <select id="section-axis" aria-label="Фиксированная координата">
+          <option value="0">x</option><option value="1">y</option><option value="2">z</option>
+        </select>
+        <span>=</span>
+        <input id="section-value" type="text" inputmode="decimal" aria-label="Значение координаты" maxlength="28"
+          title="Число или число в экспоненциальной записи. Стрелки ↑ и ↓ меняют значение на 0,1">
+        <select id="section-component" aria-label="Компонента функции" hidden>
+          <option value="1">Re f(z)</option><option value="2">Im f(z)</option>
+          <option value="3">|f(z)|</option><option value="4">arg f(z)</option>
+        </select>
+        <button id="section-close" title="Вернуться к поверхности" aria-label="Вернуться к поверхности"><i data-icon="x"></i></button>
       </div>
       <div id="complex-views" class="dimensions float" role="group" aria-label="Вид комплексного графика" hidden>
         <button data-view="cartesian" title="Высота — действительная часть, цвет — мнимая">Re–Im</button>
@@ -138,6 +160,13 @@
         <option value="kronrod">Гаусс — Кронрод</option>
       </select>
       <label><span></span><input type="text" maxlength="16" spellcheck="false" autocomplete="off"></label>
+      <details class="quadrature">
+        <summary>Показать разбиение</summary>
+        <div class="slice"></div>
+        <div class="diagram"></div>
+        <input type="range" min="0" step="2" value="0" aria-label="Начало видимого участка разбиения" hidden>
+        <div class="caption"></div>
+      </details>
     </div>
   </template>
   <template id="slider">
@@ -172,6 +201,8 @@
     <label>Сетка<input type="checkbox" data-setting="grid" checked></label>
     <label>Мелкая сетка<input type="checkbox" data-setting="minor" checked></label>
     <label>Оси координат<input type="checkbox" data-setting="axes" checked></label>
+    <label title="Линии и стрелки осей станут полупрозрачными. Подписи останутся яркими.">Прозрачные оси<input type="checkbox" data-setting="transparentAxes"></label>
+    <label id="fixed-axes" hidden>Закрепить оси в 3D<input type="checkbox" data-setting="fixedAxes" checked></label>
     <label>Подписи осей<input type="checkbox" data-setting="labels" checked></label>
     <label>Координаты точек<input type="checkbox" data-setting="probe" checked></label>
     <fieldset id="axis-settings">
@@ -228,6 +259,10 @@
       <p>В режиме <b>3D</b> попробуйте <code>z = sin(x)cos(y)</code> или <code>x^2+y^2+z^2=9</code>. Для поворота тяните график левой кнопкой мыши или одним пальцем на экране. Для перемещения по плоскости X–Y или Re–Im удерживайте колесо мыши или ведите двумя пальцами по тачпаду или экрану. Чтобы изменить масштаб, прокрутите колесо, сведите или разведите пальцы. Домик вернёт исходный вид. В меню названия есть пример «Волны в 3D».</p>
       <p>В режиме <b>3D ℂ → |f| · arg</b> введите <code>f(z) = z^2 + 1</code> или <code>sin(z)</code>. На плоскости <b>z = x + iy</b>, высота равна <b>|f(z)|</b>. Цвет показывает аргумент в радианах от −π до π. В нуле аргумент не определён. Наведите указатель на поверхность, чтобы увидеть значение функции.</p>
       <p>Попробуйте <code>f(1+i)</code>, <code>conj(z)</code>, <code>re(z)</code>, <code>im(z)</code> и <code>arg(z)</code>. Для постоянной поверхности введите <code>w = 2i</code>. В меню <b>•••</b> можно отключить цвет по аргументу. В меню названия есть пример «Нули и полюса в ℂ».</p>
+      <p>Клавиша <b>z̅</b> в 3D ℂ берёт комплексное сопряжение выделенного выражения. Например, <code>conj(2+3i)</code> даёт 2 − 3i. Если задать <code>f(z) = z^2+i</code>, то <code>g(z) = conj(f(z))</code> меняет знак мнимой части результата. В редакторе сопряжение показано чертой сверху.</p>
+      <p>В 3D оси по умолчанию закреплены на одних и тех же рёбрах. Чтобы вернуть автоматический выбор рёбер при вращении, отключите <b>Закрепить оси в 3D</b> в настройках графика.</p>
+      <p>Нажмите <b>Срез</b> и задайте координату. Для <code>z = x^2 + y^2</code> срез при y = 1 даст параболу, а при z = 4 — окружность. Стрелки ↑ и ↓ в поле меняют значение на 0,1, с Shift — на 1. Чтобы вернуться к поверхности, нажмите × или повторно <b>Срез</b>.</p>
+      <p>В 3D ℂ зафиксируйте Re z или Im z и выберите действительную часть, мнимую часть, модуль или аргумент функции. Например, для <code>f(z) = z^2</code> при Im z = 1 график Re f(z) имеет вид x² − 1. Можно также зафиксировать саму компоненту и построить её линию уровня. Аргумент измеряется в радианах.</p>
       <p>Кнопка <b>Σ</b> вставляет сумму. В <code>sum(n^2; n; 1; 10)</code> сначала идёт слагаемое, затем индекс и обе границы. Сумма квадратов от 1 до 10 равна 385.</p>
       <p>Попробуйте <code>y = sum(sin(nx)/n; n; 1; c)</code> со слайдером c. Можно вынести коэффициенты в отдельную строку, например <code>a_n = 1/n</code>, и подставить <code>a_n</code> в сумму по n. В меню названия есть готовый «Ряд Фурье». Строка <code>a ≤ x ≤ b</code> выделяет интервал.</p>
       <p>Факториал <code>x!</code> равен <code>gamma(x+1)</code>. Можно вводить и <code>Γ(x)</code>. Попробуйте <code>sin(x!)</code>, <code>ln(x!)</code>, <code>diff(x!)</code> или <code>int(t!; t; 0; x)</code>. В 3D ℂ введите <code>f(z) = z!</code>. На отрицательных целых числах факториал не определён.</p>
@@ -239,6 +274,8 @@
       <p>Кнопка <b>∫</b> вставляет интеграл. В <code>int(y^2; 0; 1)</code> интегрирование идёт по y. Переменную можно указать перед пределами, например <code>int(x*y; y; 0; 1)</code> или <code>int(t^2; t; 0; x)</code>.</p>
       <p>Для бесконечных пределов используйте <code>-inf</code>, <code>+inf</code> или клавишу <b>∞</b>. Например, <code>int(exp(-x); 0; inf)</code> даёт 1, а <code>int(exp(-x^2); -inf; +inf)</code> — √π. В 3D ℂ такие интегралы берутся по действительной оси.</p>
       <p>Для бесконечных интервалов рекомендуем метод Гаусса — Кронрода. На всей прямой каждый луч рассчитывается отдельно. Численный результат сам по себе не гарантирует сходимость, особенно для колеблющихся функций.</p>
+      <p>В 3D ℂ попробуйте <code>f(z) = int(t^(z-1)*exp(-t); t; 0; inf)</code>. Этот интеграл задаёт Γ(z) при Re(z) &gt; 0. Для продолжения за пределы этой области используйте <code>gamma(z)</code>.</p>
+      <p>Нажмите <b>Показать разбиение</b> под интегралом. Линия показывает подынтегральную функцию, заливка и точки — приближение и узлы метода. Для переменных пределов можно менять точку просмотра. На бесконечном интервале показана функция после замены переменной, с учётом веса.</p>
       <p>Выберите метод под формулой. <b>N</b> — число разбиений, для Симпсона требуется чётное. <b>ε</b> — допуск Гаусса — Кронрода, по умолчанию <code>1e-11</code>. Нажмите на время численного результата для повторного замера. Для графика указано время расчёта всех точек и среднее на один интеграл с учётом остальной формулы.</p>
       <p>Кнопка <b>d/dx</b> добавляет производную. <code>diff(x^3)</code> и <code>f'(x)</code> строят графики, <code>diff(x^3; 2)</code> и <code>f'(2)</code> вычисляют значения в точке. Чтобы применить операцию к части формулы, выделите её перед нажатием кнопки.</p>
       <p>Обе операции выбирают координату отдельно для каждого выражения в порядке x, y, z. В 3D попробуйте <code>z = diff(sin(x)) + diff(cos(y^2))</code>. Для частной производной укажите переменную, например <code>diff(x*y^2; y)</code>. Третий аргумент задаёт точку, как в <code>diff(x*y^2; y; 3)</code>.</p>

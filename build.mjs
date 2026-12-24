@@ -17,6 +17,7 @@ const modules = {
   wasm: 'Engine/wasm.mjs',
   renderer: 'Engine/renderer.mjs',
   grid: 'Engine/grid.mjs',
+  scale: 'Engine/scale.mjs',
   surfaces: 'Engine/surfaces.mjs',
   project: 'UI/project.mjs',
   icons: 'UI/icons.mjs',
@@ -27,6 +28,7 @@ const modules = {
   formula: 'UI/formula.mjs',
   editor: 'UI/editor.mjs',
   calculus: 'UI/calculus.mjs',
+  preview: 'UI/preview.mjs',
   plot: 'UI/plot.mjs',
   space: 'UI/space.mjs',
 };

@@ -21,6 +21,31 @@ struct Point {
     double x, y;
 };
 
+// Evaluate in the section plane before sampling. The same transform is
+// used for explicit curves, implicit contours and the coordinate probe.
+struct PlaneFunction {
+    const Program& program;
+    unsigned axis = 3; // 0,1,2 fix X,Y,Z respectively. 3 is ordinary 2D.
+    double fixed = 0;
+    unsigned component = 0; // 0 real surface, 1 Re, 2 Im, 3 modulus, 4 phase
+    bool implicit = false;
+
+    [[nodiscard]] double operator()(double u, double v = 0) const noexcept {
+        if (axis == 3) return program(u,v);
+        const double x = axis == 0 ? fixed : u;
+        const double y = axis == 0 ? u : axis == 1 ? fixed : v;
+        if (implicit) return program(x,y,axis == 2 ? fixed : v);
+        double height;
+        if (component) {
+            const auto value = program.complex(x,y);
+            if (!value.finite()) return cx::nan;
+            height = component == 1 ? value.re : component == 2 ? value.im :
+                     component == 3 ? value.magnitude() : value.angle();
+        } else height = program(x,y);
+        return axis == 2 ? height-fixed : height;
+    }
+};
+
 // One WebGPU instance. Keep the viewport calculations in double until clipping.
 struct Segment {
     float x1, y1, x2, y2;
@@ -50,7 +75,7 @@ public:
     static constexpr unsigned capacity = 65'536;
     using Output = Segment[capacity];
 
-    constexpr Sampler(const Program& function, Viewport view, Output& output) noexcept
+    constexpr Sampler(PlaneFunction function, Viewport view, Output& output) noexcept
         : function_{function}, view_{view}, output_{output}, visible_{-8, view.height + 8} {}
 
     [[nodiscard]] unsigned run() noexcept {
@@ -85,7 +110,7 @@ public:
 private:
     static constexpr double step = 1.5;
     static constexpr unsigned max_depth = 12;
-    const Program& function_;
+    PlaneFunction function_;
     Viewport view_;
     Output& output_;
     Range visible_;

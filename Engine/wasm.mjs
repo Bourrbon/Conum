@@ -18,6 +18,17 @@ export async function createKernel(bytes) {
   }
   return {
     integrationCount: wasm.integrationCount,
+    preview(code, { complex = false, imaginary = false, second = false, offset = 0,
+      x = 0, y = 0, z = 0 } = {}) {
+      select(code, complex);
+      const pointer = wasm.preview(x, y, z, complex, imaginary, second, offset);
+      if (!pointer) return;
+      // Trace layout in quadrature.hpp. Copy the populated section only.
+      const data = new Float64Array(wasm.memory.buffer, pointer, 8 + 257 + 512*32);
+      const [a,b,origin,direction,count,first,last,shifted] = data;
+      return { a,b,origin,direction,count,first,last,shifted,
+        curve: data.slice(8,265), pieces: data.slice(265,265+32*(last-first)) };
+    },
     evaluate(code, x = 0, y = 0, z = 0) {
       select(code);
       return wasm.evaluate(x, y, z);
@@ -40,15 +51,18 @@ export async function createKernel(bytes) {
         vertices: new Float32Array(wasm.memory.buffer, wasm.vertices(), wasm.vertexCount() * 6).slice(),
         indices: new Uint32Array(wasm.memory.buffer, wasm.indices(), count).slice(),
         [realImag ? 'imaginary' : 'angles']: complex ?
-          new Float32Array(wasm.memory.buffer, wasm.colorValues(), wasm.vertexCount()).slice() : undefined,
+          new Float64Array(wasm.memory.buffer, wasm.colorValues(), wasm.vertexCount()).slice() : undefined,
       };
+    },
+    evaluatePlane(code, view, implicit, u, v = 0) {
+      select(code, !!view.component);
+      return wasm.evaluatePlane(u,v,view.axis ?? 3,view.fixed ?? 0,view.component ?? 0,implicit);
     },
     // The returned view is valid up to the next call to sample().
     sample(code, view, implicit = false) {
-      select(code);
-      const sample = implicit ? wasm.contour : wasm.sample;
-      const n = sample(view.width, view.height, view.sx ?? view.scale, view.sy ?? view.scale,
-        view.ox, view.oy, view.logX, view.logY);
+      select(code, !!view.component);
+      const n = wasm.samplePlane(view.width, view.height, view.sx ?? view.scale, view.sy ?? view.scale,
+        view.ox, view.oy, view.logX, view.logY, view.axis ?? 3,view.fixed ?? 0,view.component ?? 0,implicit);
       if (wasm.exhausted()) throw new RangeError('Слишком много вычислений для графика. Уменьшите число слагаемых или разбиений либо ослабьте допуск.');
       return output.subarray(0, n * 4);
     },

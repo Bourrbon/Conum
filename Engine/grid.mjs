@@ -7,17 +7,18 @@ export function formatComplex(re, im, format) {
 }
 
 export function formatNumber(value, digits = 6) {
-  if (Math.abs(value) < 1e-14) return '0';
+  if (value === 0) return '0';
   if (Math.abs(value) >= 1e7 || Math.abs(value) < 1e-5)
-    return value.toExponential(3).replace(/\.?0+e/, 'e').replace('-', '−');
-  return String(+value.toFixed(digits)).replace('-', '−');
+    return value.toExponential(Math.min(16, Math.max(3, digits + Math.floor(Math.log10(Math.abs(value))))))
+      .replace(/\.?0+e/, 'e').replaceAll('-', '−');
+  return String(+value.toFixed(Math.min(100, Math.max(0,digits)))).replace('-', '−');
 }
 
 // Pick a 1, 2 or 5 times power-of-ten interval in both dimensions.
 export function gridStep(scale) {
-  const desired = 47 / scale;
+  const desired = Math.min(Number.MAX_VALUE, 47 / scale);
   const base = 10 ** Math.floor(Math.log10(desired));
-  return [1, 2, 5, 10].find(n => n * base >= desired) * base;
+  return Math.min(Number.MAX_VALUE, [1, 2, 5, 10].find(n => n * base >= desired) * base);
 }
 
 export const axisPosition = (value, log) => log ? Math.log10(value) : value;
@@ -25,7 +26,7 @@ export const axisValue = (position, log) => log ? 10 ** position : position;
 
 export function formatAxis(value, digits, log) {
   if (!log || !value || !Number.isFinite(value)) return formatNumber(value, digits);
-  const number = +value.toPrecision(Math.min(14, Math.max(5, digits + 1)));
+  const number = +value.toPrecision(Math.min(17, Math.max(5, digits + 1)));
   const absolute = Math.abs(number);
   return (absolute >= 1e6 || absolute < 1e-4 ? number.toExponential() : String(number)).replaceAll('-', '−');
 }
@@ -34,24 +35,27 @@ export function formatAxis(value, digits, log) {
 // decade at 2, 3, ... 9, then add finer decimal ticks when zoomed in.
 export function axisTicks(low, high, scale, log) {
   const ticks = [];
+  if (![low,high,scale].every(Number.isFinite) || !(scale > 0 && high > low)) return ticks;
   if (!log) {
     const step = gridStep(scale);
-    const digits = Math.max(0, Math.ceil(-Math.log10(step)));
-    const first = Math.ceil(5*low/step), last = Math.floor(5*high/step);
-    for (let index=0; index<=last-first; index++) {
+    const digits = Math.ceil(-Math.log10(step));
+    const first = Math.ceil(low/step*5), last = Math.floor(high/step*5);
+    for (let index=0; index<=last-first && index<16384; index++) {
       const i = first + index;
-      const t = i*step/5;
+      const t = (i/5)*step;
       ticks.push({ t, minor: !!(i%5), label: i%5 ? '' : formatNumber(t, digits) });
     }
     return ticks;
   }
   const stride = Math.max(1, gridStep(scale));
   const digits = Math.ceil(Math.log10(scale)) + 2;
-  for (let e=Math.max(-308, Math.floor(low)); e<=Math.min(308, high); e++) {
+  for (let e=Math.max(-324, Math.floor(low)); e<=Math.min(308, high); e++) {
     function add(m, minor) {
       const t = e + Math.log10(m);
       if (t < low || t > high || t > Math.log10(Number.MAX_VALUE)) return;
-      ticks.push({ t, minor, label: minor ? '' : formatAxis(m * 10**e, digits, true) });
+      const value = e < -307 ? 10**t : m * 10**e;
+      if (value && Number.isFinite(value))
+        ticks.push({ t, minor, label: minor ? '' : formatAxis(value, digits, true) });
     }
     if (scale < 500) {
       if (!(e%stride) || scale >= 6) add(1, !!(e%stride));
@@ -62,8 +66,9 @@ export function axisTicks(low, high, scale, log) {
     } else {
       const from = 10**Math.max(0,low-e), to = 10**Math.min(1,high-e);
       const step = Math.min(1, gridStep(scale / (Math.LN10*from)));
-      for (let i=Math.ceil(5*from/step); i<=5*to/step && i*step < 50; ++i)
-        add(i*step/5, !!(i%5));
+      const first = Math.ceil(5*from/step);
+      for (let j=0; j<16384 && first+j<=5*to/step && (first+j)*step < 50; ++j)
+        add((first+j)*step/5, !!((first+j)%5));
     }
   }
   return ticks;
@@ -75,6 +80,8 @@ function planeTicks({ width, height, ox, oy, sx, sy, logX, logY }) {
     axisTicks((oy-height)/sy, oy/sy, sy, logY),
   ];
 }
+
+export const axisOpacity = settings => settings.transparentAxes ? .5 : 1;
 
 export function grid(ctx, view, settings, colors) {
   const { width: w, height: h, ox, oy, sx, sy, dpr } = view;
@@ -101,6 +108,8 @@ export function grid(ctx, view, settings, colors) {
     }
   }
   if (!settings.axes) return;
+  ctx.save();
+  ctx.globalAlpha = axisOpacity(settings);
   ctx.strokeStyle = ctx.fillStyle = colors.axis;
   ctx.lineWidth = 1.5;
   ctx.beginPath();
@@ -111,6 +120,7 @@ export function grid(ctx, view, settings, colors) {
   ctx.moveTo(ox, 4); ctx.lineTo(ox - 4, 14); ctx.lineTo(ox + 4, 14); ctx.closePath();
   ctx.moveTo(w - 4, oy); ctx.lineTo(w - 14, oy - 4); ctx.lineTo(w - 14, oy + 4); ctx.closePath();
   ctx.fill();
+  ctx.restore();
 }
 
 export function labels(ctx, view, settings, colors) {
@@ -153,6 +163,11 @@ export function labels(ctx, view, settings, colors) {
     if (logX !== logY) write(logY ? '1' : '0', ox - 11, oy-12);
   }
   ctx.font = 'italic 19px Georgia, serif';
-  if (oy > 24 && oy < h) write(logX ? 'log x' : 'x', w - 13, oy - 17);
-  if (ox >= 0 && ox < w - 30) write(logY ? 'log y' : 'y', ox + (logY ? 48 : 22), 21);
+  const [horizontal, vertical] = view.names ?? ['x','y'];
+  if (oy > 24 && oy < h) write((logX ? 'log ' : '') + horizontal, w - 13, oy - 17);
+  if (ox >= 0 && ox < w - 30) {
+    ctx.textAlign = 'left';
+    const name = (logY ? 'log ' : '') + vertical;
+    write(name, Math.min(ox+12,w-ctx.measureText(name).width-5), 21);
+  }
 }
