@@ -38,6 +38,7 @@ for (const [name, path] of Object.entries(modules))
   imports[name] = 'data:text/javascript;base64,' + base64(path);
 
 const html = readFileSync('UI/page.html', 'utf8')
+  .replaceAll('LOGO_URL', 'data:image/svg+xml;base64,' + base64('UI/logo.svg'))
   .replace('/* styles */', () => readFileSync('UI/style.css', 'utf8'))
   .replace('WASM_BYTES', () => base64('Engine/kernel.wasm'))
   .replace('MODULE_MAP', () => JSON.stringify({ imports }))

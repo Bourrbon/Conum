@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36">
+  <title>Conum</title>
+  <rect width="36" height="36" rx="10" fill="#345cf5"/>
+  <path d="M5 22.5C10 22.5 10 10 15.1 10S20.1 26 25.1 26C29.1 26 29.6 17 32 14" stroke="white" fill="none" stroke-width="2.85" stroke-linecap="round"/>
+  <circle cx="15" cy="10" r="2.85" fill="white"/>
+</svg>
