@@ -8,7 +8,7 @@ process.chdir(fileURLToPath(new URL('.', import.meta.url)));
 if (process.argv.includes('--wasm')) {
   execFileSync('clang++', ['--target=wasm32', '-std=c++26', '-O3', '-ffreestanding',
     '-nostdlib', '-fno-exceptions', '-fno-rtti', '-Wall', '-Wextra', '-Wconversion', '-pedantic-errors',
-    '-Wl,--no-entry', '-Wl,--strip-all', 'Engine/kernel.cpp', '-o', 'Engine/kernel.wasm'],
+    '-mbulk-memory', '-Wl,-z,stack-size=524288', '-Wl,--no-entry', '-Wl,--strip-all', 'Engine/kernel.cpp', '-o', 'Engine/kernel.wasm'],
     { stdio: 'inherit' });
 }
 

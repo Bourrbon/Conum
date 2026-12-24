@@ -65,7 +65,7 @@ function render(node, unwrap = false) {
   return result;
 }
 
-function content({ token, left, arg, second, separator, binder, body, prime, at, open, close, binderAt, partial, sign, signAt }) {
+function content({ token, left, arg, second, separator, binder, body, prime, order, at, open, close, binderAt, partial, sign, signAt }) {
   const call = (child, a, b) => fence(child, a, b, open, close);
   switch (token) {
     case 'inf': case 'infinity': {
@@ -93,12 +93,12 @@ function content({ token, left, arg, second, separator, binder, body, prime, at,
       const power = render(arg, true);
       if (!left.groups && left.arg?.token === undefined && left.token.includes('_')) return identifier(left.token, left.at, power);
       const base = render(left);
-      const needsGroup = !left.groups && (['sum', 'int', 'diff'].includes(left.token) || /\de/.test(left.token));
+      const needsGroup = !left.groups && (['sum', 'int', 'diff', 'diffn'].includes(left.token) || /\de/.test(left.token));
       return math('msup', needsGroup ? fence(base) : base, power);
     }
     case '!': {
       const base = render(arg);
-      const group = !arg.groups && (['sum', 'int', 'diff'].includes(arg.token) || /\de/.test(arg.token));
+      const group = !arg.groups && (['sum', 'int', 'diff', 'diffn'].includes(arg.token) || /\de/.test(arg.token));
       return row(group ? fence(base) : base, mark(delimiter('!', false), at));
     }
     case 'gamma': return row(mark(upright('Γ'), at, token.length), call(render(arg)));
@@ -126,17 +126,27 @@ function content({ token, left, arg, second, separator, binder, body, prime, at,
       const group = body.left && ['+', '-'].includes(body.token) && !body.groups;
       return row(limits, group ? fence(inside) : inside, space(), upright('d'), identifier(binder, binderAt ?? close));
     }
-    case 'diff': {
+    case 'diffn': case 'diff': {
       const d = partial ? '∂' : 'd';
-      const dx = row(upright(d), identifier(binder, binderAt));
-      const result = row(mark(fraction(upright(d), dx), at, token.length),
+      let numerator = upright(d), power;
+      if (order) {
+        power = render(order);
+        // Both exponents refer to the same editable order.
+        numerator = math('msup',numerator,power.cloneNode(true));
+      }
+      const dx = row(upright(d), identifier(binder, binderAt, power));
+      const result = row(mark(fraction(numerator, dx), at, token.length),
         fence(render(body, true), '(', ')', open, arg.token === undefined ? close : undefined));
       if (arg.token === undefined) return result;
       return math('msub', row(result, delimiter('|')), row(identifier(binder), op('='), render(arg)));
     }
   }
   if (/^[\d.]/.test(token)) return number(token, at);
-  if (prime) return row(identifier(token, at, mark(op('′'), open - 1)), call(render(arg)));
+  if (prime) {
+    const exponent = prime.length <= 3 ? row(...prime.map(pos => mark(delimiter('′',false),pos))) :
+      mark(fence(math('mn',String(prime.length))),prime[0],prime.at(-1)-prime[0]+1);
+    return row(identifier(token, at, exponent), call(render(arg)));
+  }
   if (arg?.token === undefined) return identifier(token, at);
   const name = token === 'log2' || token === 'log10' ?
     math('msub', mark(upright('log'), at, 3), mark(math('mn', token.slice(3)), at+3, token.length-3)) :

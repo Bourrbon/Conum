@@ -1,3 +1,5 @@
+import { mentionsVariable } from 'expression';
+
 // The native text field owns composition, copy/paste and selection. Draw its
 // selection over the laid-out MathML, including reordered bounds of ∑ and ∫.
 const editors = new WeakMap();
@@ -37,6 +39,136 @@ function hit(target, event) {
   return found;
 }
 
+// Work on the actual input, including unmatched parentheses, so the hint
+// follows the caret even before the expression can be typeset.
+export function argumentHint(text, cursor, complex = false) {
+  const stack = [];
+  let call;
+  for (let i=0; i<text.length; i++) {
+    const ch = text[i];
+    if (ch === '(') {
+      const match = text.slice(0,i).match(/(integral|int|∫|sum|∑|σ|diffn?|d\s*\/\s*d[xyz])\s*$/i);
+      const name = match?.[1].toLowerCase().replace(/\s/g,'');
+      const frame = { name, start:i+1, end:text.length, semi:[], comma:[] };
+      stack.push(frame);
+      if (name && i < cursor) call = frame;
+    } else if (ch === ')') {
+      const frame = stack.pop();
+      if (frame) {
+        frame.end = i;
+        frame.closed = true;
+        if (frame === call && i < cursor) call = stack.findLast(parent => parent.name);
+      }
+    } else if (ch === ';') stack.at(-1)?.semi.push(i);
+    else if (ch === ',') stack.at(-1)?.comma.push(i);
+  }
+  if (!call) return;
+  const { name, start, end, closed } = call;
+  const cuts = call.semi.length ? call.semi : call.comma;
+  const index = cuts.filter(offset => offset < cursor).length;
+  const second = cuts.length ? text.slice(cuts[0]+1,cuts[1] ?? end).trim().toLowerCase() : '';
+  const variable = /^[a-z](?:_(?:\d+|[a-z]\d*))?$/i.test(second) && second !== 'e';
+  const body = text.slice(start,cuts[0] ?? end).toLowerCase();
+  const named = variable && (/^[xyz]$/.test(second) || mentionsVariable(body,second,complex));
+  const expr = ['выражение','Выражение для дифференцирования'];
+  const point = ['точка','Точка вычисления производной'];
+  let args, example;
+  if (['sum','∑','σ'].includes(name)) {
+    args = [['слагаемое','Общий член суммы'],['индекс','Индекс суммирования'],
+      ['от','Начальное значение индекса'],['до','Конечное значение индекса']];
+    example = 'sum(n²; n; 1; 10)';
+  } else if (['int','integral','∫'].includes(name)) {
+    args = [['функция','Подынтегральная функция'],['от','Нижний предел интегрирования'],
+      ['до','Верхний предел интегрирования']];
+    const full = cuts.length >= 3 || (!(closed && cuts.length === 2) && (!second || named || (variable && !closed)));
+    if (full) args.splice(1,0,['переменная','Переменная интегрирования']);
+    example = full ? 'int(t²; t; 0; 1)' : 'int(x²; 0; 1)';
+  } else if (name === 'diffn' || (name === 'diff' && cuts.length >= 3)) {
+    const full = cuts.length >= 3 || (named && cuts.length >= 2) || (!closed && (!second || named));
+    args = [expr,['порядок','Целое число от 1 до 64'],point];
+    if (full) args.splice(1,0,['переменная','Переменная дифференцирования']);
+    if (closed && cuts.length === args.length-2) args.pop();
+    const x = complex ? 'z' : 'x';
+    example = name+'('+x+'³; '+(full ? x+'; ' : '')+'2'+(args.at(-1) === point ? '; 3' : '')+')';
+  } else {
+    const alias = name.startsWith('d/d');
+    const full = !alias && (cuts.length >= 2 || !second || named);
+    args = [expr,point];
+    if (full) args.splice(1,0,['переменная','Переменная дифференцирования']);
+    const x = alias ? name.at(-1) : 'x';
+    example = name+'('+x+'²; '+(full ? x+'; ' : '')+'2)';
+  }
+  return { name, args, index, example };
+}
+
+let owner;
+function updateHint(input) {
+  const hint = document.querySelector('#argument-hint');
+  if (document.activeElement !== input || !input.isConnected) {
+    if (owner === input) {
+      hint.hidden = true;
+      owner = undefined;
+      input.removeAttribute('aria-describedby');
+    }
+    return;
+  }
+  owner = input;
+  const pos = input.selectionDirection === 'backward' ? input.selectionStart : input.selectionEnd;
+  const complex = document.querySelector('[data-mode="complex"]').getAttribute('aria-pressed') === 'true';
+  const data = argumentHint(input.value,pos,complex);
+  const rect = input.getBoundingClientRect();
+  const bounds = input.closest('.scroll').getBoundingClientRect();
+  if (!data || rect.bottom < bounds.top || rect.top > bounds.bottom) {
+    hint.hidden = true;
+    input.removeAttribute('aria-describedby');
+    return;
+  }
+  const { name,args,index,example } = data;
+  const key = [name,args.length,index,example].join();
+  if (hint.dataset.key !== key) {
+    hint.dataset.key = key;
+    hint.replaceChildren();
+    function line(className) {
+      const el = document.createElement('div');
+      el.className = className;
+      hint.append(el);
+      return el;
+    }
+    const signature = line('signature');
+    signature.append(name+'(');
+    args.forEach(([label],i) => {
+      if (i) signature.append('; ');
+      const field = document.createElement(i === index ? 'mark' : 'span');
+      field.textContent = label;
+      signature.append(field);
+    });
+    signature.append(')');
+    const description = line('argument');
+    const current = document.createElement('b');
+    current.textContent = (index+1)+' из '+args.length;
+    description.append(current,' · '+(args[index]?.[1] ?? 'Лишний аргумент'));
+    line('example').textContent = 'Например, '+example;
+  }
+  hint.hidden = false;
+  input.setAttribute('aria-describedby',hint.id);
+  const panel = document.querySelector('#panel').getBoundingClientRect();
+  const mobile = panel.right >= innerWidth-1;
+  const left = mobile ? 10 : panel.right+14;
+  hint.style.maxWidth = Math.max(0,innerWidth-left-(mobile ? 10 : 74))+'px';
+  hint.style.left = left+'px';
+  const top = mobile ? panel.top-hint.offsetHeight-8 :
+    Math.max(68, (rect.top+rect.bottom-hint.offsetHeight)/2);
+  hint.style.top = Math.max(4,Math.min(top,innerHeight-hint.offsetHeight-8))+'px';
+}
+
+export function setupArgumentHint() {
+  const refresh = () => { if (owner) updateHint(owner); };
+  new MutationObserver(refresh).observe(document.querySelector('#rows'),{ childList:true });
+  document.querySelector('#panel .scroll').addEventListener('scroll',refresh);
+  new ResizeObserver(refresh).observe(document.querySelector('#panel'));
+  window.addEventListener('resize',refresh);
+}
+
 export function attachEditor(input, target, refit) {
   const host = target.parentElement;
   const layer = document.createElement('span');
@@ -47,6 +179,7 @@ export function attachEditor(input, target, refit) {
   function draw(reveal = true) {
     request = 0;
     layer.replaceChildren();
+    updateHint(input);
     if (document.activeElement !== input || !input.value) return;
     const start = input.selectionStart, end = input.selectionEnd;
     const bounds = host.getBoundingClientRect();
@@ -99,7 +232,7 @@ export function attachEditor(input, target, refit) {
   }
   editors.set(target, schedule);
   input.addEventListener('focus', () => { refit(); schedule(); });
-  input.addEventListener('blur', () => { layer.replaceChildren(); refit(); });
+  input.addEventListener('blur', () => { layer.replaceChildren(); updateHint(input); refit(); });
   for (const event of ['input', 'selectionchange', 'select', 'keyup']) input.addEventListener(event, schedule);
   target.addEventListener('scroll', () => draw(false));
   function select(index) {

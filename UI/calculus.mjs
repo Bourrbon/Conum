@@ -1,4 +1,4 @@
-import { defaultIntegral, finiteValue } from 'expression';
+import { defaultIntegral, finiteValue, gaussianRule } from 'expression';
 import { icon } from 'icons';
 import { setupPreview } from 'preview';
 
@@ -8,7 +8,8 @@ function timeText(ms) {
   return '≈ ' + (ms < 1 ? duration.format(ms * 1000) + ' мкс' : duration.format(ms) + ' мс');
 }
 
-export function setupCalculus(remember, refresh, kernel) {
+export function setupCalculus(remember, refresh, kernel, plot) {
+  const preview = setupPreview(document.querySelector('#quadrature'), kernel, plot);
   const caches = new WeakMap();
   function options(row) {
     if (!caches.has(row)) caches.set(row, []);
@@ -16,7 +17,7 @@ export function setupCalculus(remember, refresh, kernel) {
   }
   function control(row, index) {
     const el = document.querySelector('#integral').content.firstElementChild.cloneNode(true);
-    el.preview = setupPreview(el.querySelector('details'), kernel);
+    el.preview = preview.bind(el.querySelector('.show-quadrature'));
     const select = el.querySelector('select'), input = el.querySelector('input');
     function change(key, value) {
       remember(key === 'method' ? undefined : input);
@@ -43,17 +44,17 @@ export function setupCalculus(remember, refresh, kernel) {
     times.replaceChildren();
     for (let i = 0; i < count; ++i) {
       const { method, intervals, tolerance } = row.integrals?.[i] ?? defaultIntegral;
-      const adaptive = method === 'kronrod';
+      const adaptive = method === 'kronrod', gaussian = gaussianRule(method);
       const panel = host.children[i];
       const select = panel.querySelector('select'), input = panel.querySelector('input');
       select.value = method;
       select.title = select.selectedOptions[0].textContent;
       select.setAttribute('aria-label', 'Метод интегрирования' + (count > 1 ? ' №' + (i+1) : ''));
       panel.querySelector('span').textContent = adaptive ? 'ε' : 'N';
-      input.setAttribute('aria-label', adaptive ? 'Допуск' : 'Число разбиений');
+      input.setAttribute('aria-label', adaptive ? 'Допуск' : gaussian ? 'Число узлов' : 'Число разбиений');
       input.inputMode = adaptive ? 'text' : 'numeric';
       input.parentElement.title = adaptive ? 'Допуск от 1e-12 до 0,1' :
-        'Число разбиений от 1 до 100 000' + (method === 'simpson' ? ', только чётные' : '');
+        gaussian ? 'Число узлов от 1 до 128' : 'Число разбиений от 1 до 100 000' + (method === 'simpson' ? ', только чётные' : '');
       const value = adaptive ? tolerance : intervals;
       if (input.value !== value) input.value = value;
       panel.preview(result.timings[i], method);
@@ -92,5 +93,5 @@ export function setupCalculus(remember, refresh, kernel) {
     }
     times.hidden = !times.childElementCount;
   }
-  return { options, sync };
+  return { options, sync, preview };
 }

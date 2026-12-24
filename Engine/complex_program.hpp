@@ -4,6 +4,51 @@
 
 namespace conum {
 
+inline auto Program::scalar(Op op, Complex a, Complex b) noexcept -> Complex {
+    using enum Op;
+    Complex v;
+    switch (op) {
+        case add:       v = a+b; break;
+        case subtract:  v = a-b; break;
+        case multiply:  v = a*b; break;
+        case divide:    v = a/b; break;
+        case power:     v = cx::power(a,b); break;
+        case negate:    v = -b; break;
+        case sin:       v = cx::sine(b); break;
+        case cos:       v = cx::cosine(b); break;
+        case tan:       v = cx::tangent(b); break;
+        case cot:       v = 1/cx::tangent(b); break;
+        case sqrt:      v = cx::root(b); break;
+        case abs:       v = b.magnitude(); break;
+        case ln:        v = cx::logarithm(b); break;
+        case log10:     v = cx::logarithm(b)*.43429448190325182765; break;
+        case log2:      v = cx::logarithm(b)*1.4426950408889634074; break;
+        case exp:       v = cx::exponential(b); break;
+        case gamma:     v = special::gamma(b); break;
+        case log_gamma: v = special::log_gamma(b); break;
+        case asin:      v = cx::arcsine(b); break;
+        case acos:      v = cx::pi*.5 - cx::arcsine(b); break;
+        case atan:      v = cx::arctangent(b); break;
+        case acot:      v = cx::arccotangent(b); break;
+        case asinh:     v = cx::arsinh(b); break;
+        case acosh:     v = cx::arcosh(b); break;
+        case atanh:     v = cx::artanh(b); break;
+        case sinh:      v = -cx::unit*cx::sine(cx::unit*b); break;
+        case cosh:      v = cx::cosine(cx::unit*b); break;
+        case tanh:      v = -cx::unit*cx::tangent(cx::unit*b); break;
+        case floor:     v = {__builtin_floor(b.re), __builtin_floor(b.im)}; break;
+        case ceil:      v = {__builtin_ceil(b.re), __builtin_ceil(b.im)}; break;
+        case round:     v = {__builtin_floor(b.re+.5), __builtin_floor(b.im+.5)}; break;
+        case sign:      v = b == 0 ? 0 : b/b.magnitude(); break;
+        case real_part: v = b.re; break;
+        case imag_part: v = b.im; break;
+        case phase:     v = b.angle(); break;
+        case conjugate: v = {b.re,-b.im}; break;
+        default: return cx::invalid;
+    }
+    return v;
+}
+
 // Use the checked instruction stream, local scopes and work budget of the
 // real interpreter. Only the complex mode pays for two-component arithmetic.
 inline auto Program::run_complex(unsigned start, unsigned end, Complex z, unsigned sums,
@@ -23,7 +68,7 @@ inline auto Program::run_complex(unsigned start, unsigned end, Complex z, unsign
             case bound:     workspace_[depth++] = arg == 0 ? current : outer; continue;
             default: break;
         }
-        if (op >= derivative && op <= sum) {
+        if (block(op)) {
             const auto length = static_cast<unsigned>(arg), begin = i+1, finish = begin+length;
             const auto body = [&](Dual local, unsigned level) {
                 remaining_ -= static_cast<int>(length);
@@ -34,6 +79,9 @@ inline auto Program::run_complex(unsigned start, unsigned end, Complex z, unsign
             Dual result{};
             if (op == derivative) {
                 result.value = body({last.value, 1}, sums).slope;
+            } else if (op == higher) {
+                const Dual point = workspace_[--depth];
+                result.value = nth(begin,finish,{z.re,z.im,z},sums,point.value,current.value,last.value);
             } else if (op == sum) {
                 const Dual first = workspace_[--depth];
                 const double lo = __builtin_ceil(first.value.re), hi = __builtin_floor(last.value.re);
@@ -61,7 +109,7 @@ inline auto Program::run_complex(unsigned start, unsigned end, Complex z, unsign
                 const Complex delta = improper ? 1 : upper.value - lower.value;
                 const Complex change = improper ? 0 : upper.slope - lower.slope;
                 const double a = improper ? lower.value.re : 0, b = improper ? upper.value.re : 1;
-                const auto rule = static_cast<Rule>(static_cast<unsigned>(op) - static_cast<unsigned>(midpoint));
+                const auto rule = integration_rule(op);
                 if (last.value.im != 0) return invalid;
                 ++integrals_;
                 const bool euler = inputs.euler_end && lower.slope == 0 && upper.slope == 0 &&
@@ -124,46 +172,8 @@ inline auto Program::run_complex(unsigned start, unsigned end, Complex z, unsign
 
         const auto [b, db] = workspace_[--depth];
         const auto [a, da] = op >= add && op <= power ? workspace_[--depth] : Dual{};
-        Complex v, d;
-        switch (op) {
-            case add:       v = a+b; break;
-            case subtract:  v = a-b; break;
-            case multiply:  v = a*b; break;
-            case divide:    v = a/b; break;
-            case power:     v = cx::power(a,b); break;
-            case negate:    v = -b; break;
-            case sin:       v = cx::sine(b); break;
-            case cos:       v = cx::cosine(b); break;
-            case tan:       v = cx::tangent(b); break;
-            case cot:       v = 1/cx::tangent(b); break;
-            case sqrt:      v = cx::root(b); break;
-            case abs:       v = b.magnitude(); break;
-            case ln:        v = cx::logarithm(b); break;
-            case log10:     v = cx::logarithm(b)*.43429448190325182765; break;
-            case log2:      v = cx::logarithm(b)*1.4426950408889634074; break;
-            case exp:       v = cx::exponential(b); break;
-            case gamma:     v = special::gamma(b); break;
-            case log_gamma: v = special::log_gamma(b); break;
-            case asin:      v = cx::arcsine(b); break;
-            case acos:      v = cx::pi*.5 - cx::arcsine(b); break;
-            case atan:      v = cx::arctangent(b); break;
-            case acot:      v = cx::arccotangent(b); break;
-            case asinh:     v = cx::arsinh(b); break;
-            case acosh:     v = cx::arcosh(b); break;
-            case atanh:     v = cx::artanh(b); break;
-            case sinh:      v = -cx::unit*cx::sine(cx::unit*b); break;
-            case cosh:      v = cx::cosine(cx::unit*b); break;
-            case tanh:      v = -cx::unit*cx::tangent(cx::unit*b); break;
-            case floor:     v = {__builtin_floor(b.re), __builtin_floor(b.im)}; break;
-            case ceil:      v = {__builtin_ceil(b.re), __builtin_ceil(b.im)}; break;
-            case round:     v = {__builtin_floor(b.re+.5), __builtin_floor(b.im+.5)}; break;
-            case sign:      v = b == 0 ? 0 : b/b.magnitude(); break;
-            case real_part: v = b.re; break;
-            case imag_part: v = b.im; break;
-            case phase:     v = b.angle(); break;
-            case conjugate: v = {b.re,-b.im}; break;
-            default: return invalid;
-        }
+        const Complex v = scalar(op,a,b);
+        Complex d;
         if (!v.finite()) return invalid;
         // Complex derivatives only exist for holomorphic operations.
         if (da != 0 || db != 0) {

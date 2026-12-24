@@ -1,8 +1,9 @@
 #pragma once
+#include "../Engine/math.hpp"
 
 namespace conum {
 
-enum class Rule : unsigned char { midpoint, trapezoid, simpson, kronrod };
+enum class Rule : unsigned char { midpoint, trapezoid, simpson, kronrod, hermite, laguerre };
 
 namespace quadrature {
 constexpr double invalid = __builtin_nan("");
@@ -27,7 +28,7 @@ struct Panel {
 struct Trace {
     static constexpr unsigned samples = 256, window = 128, capacity = 512;
     double a, b, origin, direction, count, first, last, shifted;
-    double curve[samples+1];
+    double curve[samples+1], coordinates[samples+1];
     struct Piece { double left, right, xy[30]; } pieces[capacity];
     bool imaginary, second;
     unsigned offset;
@@ -41,7 +42,8 @@ struct Trace {
         const double step = (b-a)/n;
         for (unsigned j = 0; j <= samples; ++j) {
             const double i = first + (last-first)*j/samples;
-            curve[j] = f(i == n ? b : a + i*step);
+            coordinates[j] = i == n ? b : a + i*step;
+            curve[j] = f(coordinates[j]);
         }
     }
 };
@@ -177,6 +179,143 @@ struct Trace {
     return (simpson ? h / 3 : h) * sum.value;
 }
 
+// Golub–Welsch: diagonalize the Jacobi matrix by implicit QL. Only
+// the first row of the eigenvector matrix is needed for the weights.
+struct Gaussian {
+    static constexpr unsigned limit = 128;
+    struct Node { double x, weight; };
+    bool ready;
+    Node nodes[limit];
+
+    [[nodiscard, clang::noinline]] bool generate(unsigned n, bool hermite) noexcept {
+        double d[limit], e[limit], z[limit];
+        for (unsigned i = 0; i < n; ++i) {
+            d[i] = hermite ? 0 : 2.*i+1;
+            e[i] = hermite ? __builtin_sqrt(.5*(i+1)) : i+1.;
+            z[i] = i == 0 ? 1 : 0;
+        }
+        e[n-1] = 0;
+        for (unsigned l = 0; l < n; ++l) {
+            for (unsigned iter = 0; ; ++iter) {
+                unsigned m = l;
+                while (m+1 < n && __builtin_fabs(e[m]) > __DBL_EPSILON__ *
+                       (__builtin_fabs(d[m]) + __builtin_fabs(d[m+1]))) ++m;
+                if (m == l) break;
+                if (iter == 64) return false;
+                const double t = (d[l+1]-d[l])/(2*e[l]);
+                double g = d[m]-d[l] + e[l]/(t+__builtin_copysign(__builtin_sqrt(1+t*t),t));
+                double s = 1, c = 1, p = 0;
+                for (unsigned j = m; j > l; --j) {
+                    const unsigned i = j-1;
+                    const double f = s*e[i], b = c*e[i];
+                    e[j] = __builtin_sqrt(f*f+g*g);
+                    if (e[j] == 0) return false;
+                    s = f/e[j];
+                    c = g/e[j];
+                    g = d[j]-p;
+                    const double r = (d[i]-g)*s+2*c*b;
+                    p = s*r;
+                    d[j] = g+p;
+                    g = c*r-b;
+                    const double v = z[j];
+                    z[j] = s*z[i]+c*v;
+                    z[i] = c*z[i]-s*v;
+                }
+                d[l] -= p;
+                e[l] = g;
+                e[m] = 0;
+            }
+            unsigned k = l;
+            while (k && nodes[k-1].x > d[l]) {
+                nodes[k] = nodes[k-1];
+                --k;
+            }
+            nodes[k] = {d[l], z[l]*z[l]*(hermite ? 1.772453850905516 : 1.)};
+        }
+        if (hermite) {
+            for (unsigned i = 0; i < n/2; ++i) {
+                Node& a = nodes[i];
+                Node& b = nodes[n-1-i];
+                b.x = (b.x-a.x)*.5;
+                a.x = -b.x;
+                a.weight = b.weight = (a.weight+b.weight)*.5;
+            }
+            if (n%2) nodes[n/2].x = 0;
+        }
+        // int() supplies the whole integrand. Remove the built-in density
+        // once, outside the sampling loop. At n <= 128 exp(x) stays finite.
+        for (unsigned i = 0; i < n; ++i) {
+            auto& [x,w] = nodes[i];
+            w *= math::exp(hermite ? x*x : x);
+            if (!(w > 0 && __builtin_isfinite(w))) return false;
+        }
+        ready = true;
+        return true;
+    }
+};
+
+inline Gaussian tables[2][Gaussian::limit]{};
+
+[[nodiscard]] double gaussian(const auto& f, double a, double b, bool hermite, unsigned n, Trace* trace) noexcept {
+    const bool left = __builtin_isinf(a), right = __builtin_isinf(b);
+    if (hermite ? !(left && right) : left == right) return invalid;
+    auto& table = tables[hermite][n-1];
+    if (!table.ready && !table.generate(n, hermite)) return invalid;
+    const double origin = hermite ? 0 : left ? b : a;
+    const double direction = !hermite && left ? -1 : 1;
+    // A finite weighted sum alone cannot detect divergent tails. As for
+    // the mapped rules, screen simple non-integrable powers separately on
+    // each ray. Several scales reduce false alarms from a local extremum.
+    const auto divergent = [&] [[clang::noinline]] (double distance, bool tail = true) {
+        double previous = 0;
+        for (unsigned i = 0; i < 4; ++i) {
+            const double x = origin + distance;
+            if (x == origin) return false;
+            const double value = __builtin_fabs(f(x));
+            if (__builtin_isinf(value)) return true;
+            if (__builtin_isnan(value)) return false; // e.g. overflow times underflow
+            if (value == 0) return false;
+            if (i && (tail ? value < previous*.5*(1-1e-10) :
+                             value > previous*.5*(1+1e-10))) return false;
+            previous = value;
+            distance *= 2;
+        }
+        return true;
+    };
+    if ((left && divergent(-1024)) || (right && divergent(1024))) return invalid;
+    if (!hermite && !__builtin_isfinite(f(origin)) && divergent(direction*1e-8, false)) return invalid;
+    if (trace) {
+        // Plot f in the original coordinate, including a neighbourhood of
+        // the peak even when the last Laguerre node is far into the tail.
+        const double extent = table.nodes[n-1].x + 1;
+        trace->a = hermite ? -extent : left ? b-extent : a;
+        trace->b = hermite ? extent : left ? b : a+extent;
+        trace->count = trace->last = n;
+        trace->first = 0;
+        for (unsigned j = 0; j <= Trace::samples; ++j) {
+            const double t = double(j)/Trace::samples;
+            const double u = hermite ? 2*t-1 : left ? t-1 : t;
+            const double x = origin + extent*u*__builtin_fabs(u);
+            trace->coordinates[j] = x;
+            trace->curve[j] = f(x);
+        }
+    }
+    Sum total;
+    for (unsigned i = 0; i < n; ++i) {
+        const auto [u,w] = table.nodes[i];
+        const double x = origin + direction*u, y = f(x);
+        if (!__builtin_isfinite(y)) return invalid;
+        total.add(w*y);
+        if (trace) {
+            auto& piece = trace->pieces[i];
+            piece.xy[0] = x;
+            piece.xy[1] = y;
+            piece.xy[2] = w;
+        }
+    }
+    return total.value;
+}
+
 [[nodiscard]] double integrate(const auto& f, double lower, double upper,
                                Rule rule, double parameter, Trace* trace = nullptr) noexcept {
     if (__builtin_isnan(lower) || __builtin_isnan(upper)) return invalid;
@@ -189,9 +328,13 @@ struct Trace {
         n = static_cast<unsigned>(parameter);
         if (rule == Rule::simpson && n % 2) return invalid;
     }
-    if (lower == upper) return __builtin_isfinite(lower) ? 0 : invalid;
     const double a = lower < upper ? lower : upper, b = lower < upper ? upper : lower;
     const double sign = lower < upper ? 1 : -1;
+    if (rule == Rule::hermite || rule == Rule::laguerre) {
+        if (n > Gaussian::limit || lower == upper) return invalid;
+        return sign * gaussian(f, a, b, rule == Rule::hermite, n, trace);
+    }
+    if (lower == upper) return __builtin_isfinite(lower) ? 0 : invalid;
     if (__builtin_isfinite(a) && __builtin_isfinite(b)) {
         if (!__builtin_isfinite(b - a)) return invalid;
         return sign * (n ? uniform(f, a, b, rule, n, trace) : adaptive(f, a, b, parameter, false, trace));

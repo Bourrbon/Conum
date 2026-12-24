@@ -9,6 +9,7 @@ import { setupReorder } from 'reorder';
 import { setupSliders } from 'sliders';
 import { setupCalculus } from 'calculus';
 import { typeset } from 'formula';
+import { setupArgumentHint } from 'editor';
 import { palette, weights, lineTypes, limit, storageKey, makeRow, project, parseProject } from 'project';
 
 const $ = selector => document.querySelector(selector);
@@ -34,6 +35,7 @@ function toast(text, duration = 3100) {
 hydrateIcons(document);
 hydrateIcons($('#row').content);
 setupPanel();
+setupArgumentHint();
 const bytes = Uint8Array.from(atob($('#wasm').textContent), c => c.charCodeAt(0));
 const kernel = await createKernel(bytes);
 const darkTheme = $('#dark-theme');
@@ -43,7 +45,6 @@ const darkPalette = ['#76a2ff', '#ff727d', '#36d3ac', '#be93ff', '#ffaf56', '#cd
 const curveColor = color => darkTheme.checked ? darkPalette[palette.indexOf(color)] ?? color : color;
 const programs = new WeakMap();
 const sliders = setupSliders(remember, refresh);
-const calculus = setupCalculus(remember, refresh, kernel);
 const realImagView = () => state.mode === 'complex' && state.realImag === true;
 const colorSetting = () => realImagView() ? 'imaginaryColor' : 'phase';
 function colorIndicator(el, enabled) {
@@ -69,6 +70,7 @@ function activeCurves() {
   return curves;
 }
 const plot = createPlot(kernel, activeCurves, saveSoon);
+const calculus = setupCalculus(remember, refresh, kernel, plot);
 function applyTheme() {
   const root = document.documentElement;
   root.dataset.theme = darkTheme.checked ? 'dark' : 'light';
@@ -77,7 +79,7 @@ function applyTheme() {
   $('meta[name="theme-color"]').content = color('--surface');
   plot.setColors({
     background: color('--plot-bg'), minor: color('--grid-minor'), major: color('--grid-major'),
-    axis: color('--axis'), label: color('--axis-label'),
+    axis: color('--axis'), label: color('--axis-label'), accent: color('--accent'),
   });
   rows.querySelectorAll('.row').forEach((el, i) => {
     const row = state.rows[i];
@@ -477,10 +479,10 @@ function update(row, el, result) {
       const value = Number(n.toPrecision(12));
       return String(Number.isFinite(value) ? value : n).replace('-', '−');
     };
-    const text = '= ' + (typeof result.value === 'number' ? format(result.value) :
-      formatComplex(result.value.re, result.value.im, format));
+    const text = typeof result.value === 'number' ? format(result.value) :
+      formatComplex(result.value.re, result.value.im, format);
     if (output.textContent !== text) output.textContent = text;
-    output.classList.toggle('below', text.length > 16 || text.length + row.source.length > 22);
+    output.classList.toggle('below', text.length > 14 || text.length + row.source.length > 20);
   }
   const error = el.querySelector(':scope > .error');
   error.hidden = !result.error || !!result.missing;
@@ -501,6 +503,7 @@ function refresh() {
   const results = solveRows(state.rows.map(row => row.source), complex ? kernel.evaluateComplex : kernel.evaluate,
     state.rows.map(calculus.options), complex ? 'complex' : state.mode === '3d');
   state.rows.forEach((row, i) => update(row, rows.children[i], results[i]));
+  calculus.preview.prune();
   plot.redraw();
   saveSoon();
 }
@@ -531,6 +534,11 @@ function mount(row, index) {
   const el = $('#row').content.firstElementChild.cloneNode(true);
   const input = el.querySelector('.rhs input');
   input.value = row.source;
+  const output = el.querySelector('.result');
+  output.onclick = () => {
+    // Include the complete value even when clicking on the decorative '='.
+    window.getSelection().selectAllChildren(output);
+  };
   input.onfocus = () => { lastInput = input; sliders.stop(row); };
   input.oninput = () => {
     remember(input);
@@ -662,6 +670,7 @@ for (const button of document.querySelectorAll('#complex-views button')) button.
   refresh();
 };
 for (const button of document.querySelectorAll('[data-mode]')) button.onclick = () => {
+  calculus.preview.close();
   if (button.dataset.mode === state.mode && !state.section) return;
   remember();
   delete state.section;
@@ -671,6 +680,7 @@ for (const button of document.querySelectorAll('[data-mode]')) button.onclick = 
   refresh();
 };
 function load(next) {
+  calculus.preview.close();
   cancelReorder();
   closeMenu();
   sliders.stopAll();
@@ -685,7 +695,7 @@ function load(next) {
 }
 $('#add').onclick = addRow;
 function addOperation(id) {
-  const integral = id === 'add-integral', sum = id === 'add-sum';
+  const integral = id === 'add-integral', sum = id === 'add-sum', higher = id === 'add-higher';
   const active = lastInput?.isConnected ? lastInput : null;
   const row = active && state.rows[[...rows.children].indexOf(active.closest('.row'))];
   const result = row && programs.get(row);
@@ -695,8 +705,10 @@ function addOperation(id) {
   if (!sum && !wrap && result?.kind === 'explicit')
     body = result.name ? (state.mode !== '2d' ? result.name : result.name + '(x)') :
       row.source.split('=').at(-1).trim();
-  const prefix = sum ? 'sum(' : integral ? 'int(' : 'diff(';
-  const text = prefix + body + (sum ? '; n; 1; 10)' : integral ? '; 0; 1)' : ')');
+  const prefix = sum ? 'sum(' : integral ? 'int(' : higher ? 'diffn(' : 'diff(';
+  const axis = state.mode === 'complex' ? 'z' : state.mode === '3d' ? result?.signature?.[0] : 'x';
+  const suffix = higher ? (axis ? '; '+axis : '')+'; 2)' : ')';
+  const text = prefix + body + (sum ? '; n; 1; 10)' : integral ? '; 0; 1)' : suffix);
   let input = wrap || (active && !active.value.trim()) ? active :
     [...rows.querySelectorAll('.rhs input')].find(field => !field.value.trim());
   const start = wrap ? input.selectionStart : 0;
@@ -708,7 +720,8 @@ function addOperation(id) {
   } else input = insertRows(state.rows.length, [text]);
   if (!input) return;
   input.focus({ preventScroll: true });
-  input.setSelectionRange(start + prefix.length, start + prefix.length + body.length);
+  if (higher) input.setSelectionRange(start+text.length-2,start+text.length-1);
+  else input.setSelectionRange(start + prefix.length, start + prefix.length + body.length);
   input.closest('.row').scrollIntoView({ block: 'nearest' });
 }
 const keyboard = setupKeyboard(() => {

@@ -5,6 +5,9 @@ import { trigNames } from 'expression';
 export function setupKeyboard(resolveField, nextRow, addOperation) {
   const keys = document.querySelector('#keys');
   const toggle = document.querySelector('#toggle-keys');
+  const higher = document.querySelector('#add-higher');
+  higher.onmousedown = e => e.preventDefault();
+  higher.onclick = () => addOperation(higher.id);
   const switchLayout = document.querySelector('#toggle-trig');
   let axis = 'x';
   const labels = {
@@ -102,7 +105,7 @@ export function setupKeyboard(resolveField, nextRow, addOperation) {
   switchLayout.onclick = () => setTrig(trig.hidden);
   function toggleKeys(show) {
     keys.hidden = !show;
-    switchLayout.hidden = !show;
+    higher.hidden = switchLayout.hidden = !show;
     setTrig(false);
     toggle.setAttribute('aria-expanded', show);
     // Keep the system keyboard out of the way, including for newly added rows.
@@ -121,6 +124,7 @@ export function setupKeyboard(resolveField, nextRow, addOperation) {
     const labels = { b: complex ? 'i' : 'b', c: complex ? 'f' : mode === '3d' ? 'z' : 'c',
       y: complex ? 'w' : 'y', x: axis, 'x²': axis+'²', 'xⁿ': axis+'ⁿ' };
     for (const [key,label] of Object.entries(labels)) symbols.get(key).textContent = label;
+    higher.textContent = 'dⁿ/d' + axis + 'ⁿ';
     keys.querySelector('#add-derivative').textContent = 'd/d' + axis;
   }
   return { setMode, hide: () => toggleKeys(false) };

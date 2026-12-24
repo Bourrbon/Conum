@@ -24,10 +24,11 @@ export async function createKernel(bytes) {
       const pointer = wasm.preview(x, y, z, complex, imaginary, second, offset);
       if (!pointer) return;
       // Trace layout in quadrature.hpp. Copy the populated section only.
-      const data = new Float64Array(wasm.memory.buffer, pointer, 8 + 257 + 512*32);
+      const data = new Float64Array(wasm.memory.buffer, pointer, 8 + 2*257 + 512*32);
       const [a,b,origin,direction,count,first,last,shifted] = data;
       return { a,b,origin,direction,count,first,last,shifted,
-        curve: data.slice(8,265), pieces: data.slice(265,265+32*(last-first)) };
+        curve: data.slice(8,265), coordinates: data.slice(265,522),
+        pieces: data.slice(522,522+32*(last-first)) };
     },
     evaluate(code, x = 0, y = 0, z = 0) {
       select(code);
@@ -57,6 +58,12 @@ export async function createKernel(bytes) {
     evaluatePlane(code, view, implicit, u, v = 0) {
       select(code, !!view.component);
       return wasm.evaluatePlane(u,v,view.axis ?? 3,view.fixed ?? 0,view.component ?? 0,implicit);
+    },
+    intercepts(code, view, implicit = false) {
+      select(code);
+      const n = wasm.intercepts(view.width, view.height, view.sx, view.sy, view.ox, view.oy,
+        view.logX, view.logY, implicit);
+      return new Float64Array(wasm.memory.buffer, wasm.hits(), 4*n).slice();
     },
     // The returned view is valid up to the next call to sample().
     sample(code, view, implicit = false) {

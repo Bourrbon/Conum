@@ -62,7 +62,7 @@ export function parseProject(text) {
       row.integrals = integrals.map(item => {
         if (item === null) return null;
         const { method, intervals, tolerance } = item;
-        check(['midpoint', 'trapezoid', 'simpson', 'kronrod'].includes(method));
+        check(['midpoint', 'trapezoid', 'simpson', 'kronrod', 'hermite', 'laguerre'].includes(method));
         // Preserve incomplete edits so undo and reloading also work mid-entry.
         check([intervals, tolerance].every(v => typeof v === 'string' && v.length <= 16));
         return { method, intervals, tolerance };

@@ -1,3 +1,4 @@
+import { drawDiagram, drawNode } from 'preview';
 import { grid, labels, formatNumber, formatComplex, formatAxis, axisValue, axisPosition } from 'grid';
 import { createRenderer, exportCurves, strokeSegments } from 'renderer';
 import { icon } from 'icons';
@@ -29,6 +30,9 @@ export function createPlot(kernel, readCurves, save) {
   const fullscreen = document.querySelector('#fullscreen');
   const planeCamera = initialCamera();
   let camera = planeCamera, section;
+  let modeState = ['2d',false], preview, autoFit = false;
+  const previewCamera = initialCamera();
+  const visibleCurves = () => preview && (preview.mapped || modeState[0] !== '2d') ? [] : readCurves();
   const orbit = initialOrbit(), reOrbit = initialOrbit();
   let activeOrbit = orbit;
   const surfaceHost = document.querySelector('#surfaces');
@@ -42,6 +46,7 @@ export function createPlot(kernel, readCurves, save) {
   const renderer = createRenderer(document.querySelector('#curves'), () => redraw());
 
   function planeLogs() {
+    if (preview) return { logX: false, logY: false };
     if (!section) return settings;
     const [x,y] = sectionAxes(section);
     const logs = [settings.logX, settings.logY, settings.logZ];
@@ -52,8 +57,16 @@ export function createPlot(kernel, readCurves, save) {
     const height = Math.max(1, plot.clientHeight);
     const { logX, logY } = planeLogs();
     const { logZ, fixedAxes } = settings;
+    if (preview && autoFit) {
+      const { lo,hi,low,high } = preview;
+      const base = planeScale(width,height,initialCamera(),{}).sx;
+      camera.x = limitCenter(lo/2 + hi/2,false);
+      camera.y = limitCenter(low/2 + high/2,false);
+      camera.zoom = .74*width/base/(hi-lo || 1);
+      camera.zoomY = .56*height/base/(high-low || 1);
+    }
     const { sx, sy } = planeScale(width, height, camera, { logX, logY });
-    const slice = section && { axis: section.axis, fixed: section.fixed, component: section.component,
+    const slice = preview ? { names: [preview.mapped ? 'u' : 'x','y'] } : section && { axis: section.axis, fixed: section.fixed, component: section.component,
       names: sectionNames(section).filter((_,i) => i !== section.axis) };
     const dpr = Math.min(window.devicePixelRatio || 1, 3, 8192 / Math.max(width, height));
     return { width, height, dpr, sx, sy, logX, logY, logZ, fixedAxes, complex, realImag: activeOrbit === reOrbit,
@@ -105,12 +118,53 @@ export function createPlot(kernel, readCurves, save) {
     }
     ctx.restore();
   }
+  const interceptCache = new WeakMap();
+  let markers = [];
+  function drawPlane(ctx,v,curves,exporting = false) {
+    const points = [];
+    const key = [v.width,v.height,v.sx,v.sy,v.ox,v.oy,v.logX,v.logY].join();
+    const show = modeState[0] === '2d' && !section && settings.axes &&
+      ((v.ox >= 0 && v.ox <= v.width) || (v.oy >= 0 && v.oy <= v.height));
+    function withPoints(curve,view) {
+      const segments = sample(curve,view);
+      if (show && segments.length) {
+        let saved = interceptCache.get(curve.code);
+        if (saved?.key !== key) {
+          const hits = kernel.intercepts(curve.code,view,curve.implicit);
+          saved = { key,hits };
+          interceptCache.set(curve.code,saved);
+        }
+        const { hits } = saved;
+        for (let i=0; i<hits.length; i+=4) {
+          points.push({px:hits[i],py:hits[i+1],x:hits[i+2],y:hits[i+3],color:curve.color});
+        }
+      }
+      return segments;
+    }
+    const lines = curves.filter(c => !c.interval);
+    if (exporting) exportCurves(ctx,v,lines,withPoints);
+    else {
+      renderer.render(v,lines,withPoints);
+      markers = points;
+      ctx.resetTransform();
+      ctx.clearRect(0,0,labelCanvas.width,labelCanvas.height);
+    }
+    labels(ctx,v,settings,colors);
+    ctx.save();
+    ctx.setTransform(v.dpr,0,0,v.dpr,0,0);
+    ctx.lineWidth = 1.6;
+    for (const point of points) {
+      ctx.fillStyle = ctx.strokeStyle = point.color;
+      drawNode(ctx,point.px,point.py);
+    }
+    ctx.restore();
+  }
   function draw() {
     // Both touch pointers report separately. Use their positions from the same frame.
     if (pairMoved) updatePair();
     frame = 0;
     const v = view();
-    const curves = readCurves();
+    const curves = visibleCurves();
     if (spatial) {
       const w = Math.round(v.width*v.dpr), h = Math.round(v.height*v.dpr);
       if (gridCanvas.width !== w) gridCanvas.width = w;
@@ -129,17 +183,16 @@ export function createPlot(kernel, readCurves, save) {
       }
       grid(gridContext, v, settings, colors);
       drawIntervals(gridContext, v, bands);
-      labelContext.resetTransform();
-      labelContext.clearRect(0, 0, w, h);
-      labels(labelContext, v, settings, colors);
+      if (preview) drawDiagram(gridContext,v,preview,colors);
     }
-    renderer.render(v, curves.filter(c => !c.interval), sample);
+    drawPlane(labelContext,v,curves);
   }
   function redraw() {
     probe.hidden = true;
     if (!frame) frame = requestAnimationFrame(draw);
   }
   function updateCamera(x, y) {
+    autoFit = false;
     const logs = planeLogs();
     camera.x = limitCenter(x, logs.logX);
     camera.y = limitCenter(y, logs.logY);
@@ -149,6 +202,7 @@ export function createPlot(kernel, readCurves, save) {
   function zoomBy(factor, point, axis) {
     const cam = spatial ? activeOrbit : camera;
     const before = view();
+    autoFit = false;
     const scene = spatial && space.scene(before, cam);
     const next = zooms(cam).map((z,i) => axis === undefined || axis === i
       ? z*factor : z);
@@ -208,7 +262,8 @@ export function createPlot(kernel, readCurves, save) {
     pair = next;
   }
   function home() {
-    if (!spatial) Object.assign(camera, initialCamera(), { zoomY: 1 });
+    if (preview) autoFit = true;
+    else if (!spatial) Object.assign(camera, initialCamera(), { zoomY: 1 });
     else Object.assign(activeOrbit, initialOrbit(), { zoomY: 1, zoomZ: 1 });
     redraw();
     save();
@@ -251,7 +306,24 @@ export function createPlot(kernel, readCurves, save) {
     const x = xAt(v, p.x);
     if (!Number.isFinite(x) || (v.logX && !x)) return;
     let best = touch ? 30 : 13, match;
-    for (const curve of readCurves()) {
+    if (preview) {
+      for (const point of preview.nodes) {
+        const px = v.ox + point.x*v.sx, py = v.oy - point.y*v.sy;
+        const distance = Math.hypot(px-p.x,py-p.y);
+        if (distance < best) {
+          best = distance;
+          match = { px, py, color: colors.accent, point };
+        }
+      }
+      if (match) return showProbe(match,[match.point.x,match.point.y],v,8);
+    }
+    for (const hit of markers) {
+      const d = Math.hypot(hit.px-p.x,hit.py-p.y);
+      if (d <= best) { best = d; match = hit; }
+    }
+    if (match) return showProbe(match,[match.x,match.y],v,
+      clamp(Math.ceil(Math.log10(Math.max(v.sx,v.sy))) + 4, 8, 17));
+    for (const curve of visibleCurves()) {
       if (curve.interval) continue;
       const hit = curve.implicit ? nearestContour(curve, v, p, best)
         : { px: p.x, py: v.oy - axisPosition(kernel.evaluatePlane(curve.code, v, false, x), v.logY)*v.sy };
@@ -289,6 +361,8 @@ export function createPlot(kernel, readCurves, save) {
         '\nf(z) = ' + formatComplex(re, im, format) + '\n|f(z)| = ' + format(modulus) + '\narg f(z) ' +
         (Number.isFinite(angle) ? '= ' : '') + arg;
     } else output.textContent = '(' + coords.map((n,i) => formatAxis(n,digits,logs[i])).join(', ') + ')';
+    if (match.point?.weight !== undefined)
+      output.textContent += '\nКоэффициент при f(x) ≈ ' + formatNumber(match.point.weight,8);
     probe.hidden = false;
     probe.style.setProperty('--curve', match.color);
     probe.style.left = match.px + 'px';
@@ -341,7 +415,7 @@ export function createPlot(kernel, readCurves, save) {
   window.addEventListener('blur', clearAxis);
   let lastScroll = -Infinity;
   plot.addEventListener('wheel', e => {
-    if (e.target.closest?.('#section-controls')) return;
+    if (e.target.closest?.('#section-controls, #quadrature')) return;
     e.preventDefault();
     const p = position(e);
     const target = e.shiftKey ? axisAt(p) : undefined;
@@ -506,14 +580,17 @@ export function createPlot(kernel, readCurves, save) {
   new ResizeObserver(redraw).observe(plot);
   window.addEventListener('resize', redraw);
   function setMode(mode, realImag, slice) {
-    section = slice;
-    camera = section?.camera ?? planeCamera;
+    markers = [];
+    modeState = [mode,realImag,slice];
+    section = preview ? undefined : slice;
+    camera = preview ? previewCamera : section?.camera ?? planeCamera;
     const logs = planeLogs();
     camera.x = limitCenter(camera.x, logs.logX);
     camera.y = limitCenter(camera.y, logs.logY);
     complex = mode === 'complex';
     activeOrbit = complex && realImag ? reOrbit : orbit;
-    spatial = !section && (mode === '3d' || complex);
+    spatial = !preview && !section && (mode === '3d' || complex);
+    document.querySelector('#axis-settings').hidden = !!preview;
     if (spatial) space ??= createSpace(kernel, surfaceHost, redraw);
     clearAxis();
     const names = section ? sectionNames(section) :
@@ -526,7 +603,7 @@ export function createPlot(kernel, readCurves, save) {
     document.querySelector('#fixed-axes').hidden = !spatial;
     document.querySelector('#curves').hidden = spatial;
     labelCanvas.hidden = spatial;
-    plot.setAttribute('aria-label', section ? 'Срез поверхности по ' + names[section.axis] : complex && realImag ?
+    plot.setAttribute('aria-label', preview ? 'График подынтегральной функции и узлы квадратуры' : section ? 'Срез поверхности по ' + names[section.axis] : complex && realImag ?
       'Комплексный график Re–Im. Высота — Re f(z), цвет — Im f(z). Перетаскивайте для поворота.' : complex ?
       'Комплексный график в 3D. Оси Re z и Im z, высота равна модулю функции. Перетаскивайте для поворота.' : spatial ?
       'Трёхмерный график. Перетаскивание и стрелки вращают график, плюс и минус меняют масштаб.' : planeLabel);
@@ -537,6 +614,13 @@ export function createPlot(kernel, readCurves, save) {
   }
   return {
     redraw, camera: planeCamera, orbit, reOrbit, settings, setMode,
+    setPreview(next) {
+      if (!preview && !next) return;
+      const changed = !preview || !next || preview.lo !== next.lo || preview.hi !== next.hi;
+      if (changed) autoFit = !!next;
+      preview = next;
+      setMode(...modeState);
+    },
     setColors(next) {
       colors = next;
       gridKey = '';
@@ -570,10 +654,10 @@ export function createPlot(kernel, readCurves, save) {
         return;
       }
       grid(ctx, v, settings, colors);
-      const curves = readCurves();
+      const curves = visibleCurves();
       drawIntervals(ctx, v, curves.filter(c => c.interval));
-      exportCurves(ctx, v, curves.filter(c => !c.interval), sample);
-      labels(ctx, v, settings, colors);
+      if (preview) drawDiagram(ctx,v,preview,colors);
+      drawPlane(ctx,v,curves,true);
       if (section) {
         ctx.setTransform(v.dpr,0,0,v.dpr,0,0);
         ctx.font = '15px "Segoe UI", sans-serif';

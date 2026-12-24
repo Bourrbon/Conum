@@ -31,15 +31,19 @@ const identifier = /^[a-z](?:_(?:\d+|[a-z]\d*))?$/;
 const literal = /^[+-]?\s*(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/;
 const functionHead = /^([a-z](?:_(?:\d+|[a-z]\d*))?)\s*\(\s*(x(?:\s*;\s*y)?|y|z)\s*\)\s*=/;
 const subdigits = '₀₁₂₃₄₅₆₇₈₉';
-const derivative = 29;
+const derivative = 29, higher = 51;
+const isDerivative = op => op === derivative || op === higher;
 const sum = 34, local = 35, axisZ = 36;
 const bound = 37;
 const imaginary = 38;
 const complexFunctions = { ...functions, re: 39, im: 40, arg: 41, conj: 42, conjugate: 42, overline: 42 };
 const coordinates = { x: 1, y: 28, z: axisZ };
 const implicitAxis = symbol => ({ op: coordinates[symbol], symbol });
-const isIntegral = op => op > derivative && op < sum;
-const rules = { midpoint: 30, trapezoid: 31, simpson: 32, kronrod: 33 };
+const rules = { midpoint: 30, trapezoid: 31, simpson: 32, kronrod: 33, hermite: 49, laguerre: 50 };
+const integralOps = new Set(Object.values(rules));
+const isIntegral = op => integralOps.has(op);
+const isBlock = op => isDerivative(op) || op === sum || isIntegral(op);
+export const gaussianRule = method => method === 'hermite' || method === 'laguerre';
 export const defaultIntegral = { method: 'kronrod', intervals: '128', tolerance: '1e-11' };
 
 // Keep decimal commas in ordinary expressions and in semicolon-separated
@@ -48,7 +52,7 @@ function separators(text) {
   if (!text.includes(',')) return text;
   const chars = text.split(''), stack = [];
   for (let i = 0; i < chars.length; ++i) {
-    if (chars[i] === '(') stack.push(/(?:int|diff|sum|d\/d[xyz])\s*$/.test(text.slice(0, i)) ? [] : null);
+    if (chars[i] === '(') stack.push(/(?:int|diffn?|sum|d\/d[xyz])\s*$/.test(text.slice(0, i)) ? [] : null);
     if (chars[i] === ';' && stack.length) stack[stack.length - 1] = null;
     if (chars[i] === ',') stack.at(-1)?.push(i);
     if (chars[i] === ')') for (const j of stack.pop() ?? []) chars[j] = ';';
@@ -58,7 +62,7 @@ function separators(text) {
 
 const aliases = { '−':'-', '–':'-', '—':'-', '·':'*', '⋅':'*', '×':'*', '÷':'/', '**':'^',
   '²':'^2', '³':'^3', 'π':'pi', '∞':'inf', '√':'sqrt', 'х':'x', 'у':'y', arctg:'arctan', ctg:'cot', tg:'tan', '∫':'int',
-  integral:'int', '∑':'sum', 'σ':'sum', 'γ':'gamma', 'ₙ':'_n', '<=':'≤', '′':"'", '’':"'" };
+  integral:'int', '∑':'sum', 'σ':'sum', 'γ':'gamma', 'ₙ':'_n', '<=':'≤', '″':"''", '‴':"'''", '′':"'", '’':"'" };
 
 // For the editor, map boundaries in normalized tokens back to UTF-16 offsets
 // in the original input. For example π is one keystroke but two parser letters.
@@ -66,7 +70,7 @@ export function normalize(source, offsets) {
   const raw = source.trim().toLowerCase();
   const start = source.length - source.trimStart().length;
   let prev = 0;
-  const text = raw.replace(/[−–—·⋅×÷²³π∞√ху∫∑σγₙ′’]|\*\*|arctg|ctg|tg|integral(?=\s*\()|d\s*\/\s*d[xyz](?=\s*\()|<=|_\{(?:\d+|[a-z]\d*)\}|[₀-₉]+/g,
+  const text = raw.replace(/[−–—·⋅×÷²³π∞√ху∫∑σγₙ′’″‴]|\*\*|arctg|ctg|tg|integral(?=\s*\()|d\s*\/\s*d[xyz](?=\s*\()|<=|_\{(?:\d+|[a-z]\d*)\}|[₀-₉]+/g,
     (part, at) => {
       const replacement = aliases[part] ?? (part[0] === 'd' ? 'd/d' + part.at(-1) :
         part[0] === '_' ? '_' + part.slice(2, -1) : '_' + [...part].map(c => subdigits.indexOf(c)).join(''));
@@ -101,7 +105,7 @@ function header(text, spatial) {
 // Longest built-in name first, then single-letter factors. Thus ax, xy,
 // a_0x and xsin(x) all work without a multiplication sign.
 const pattern = new RegExp(
-  '(?:int|diff|sum|d/d[xyz])(?=\\s*\\()|' +
+  '(?:int|diffn?|sum|d/d[xyz])(?=\\s*\\()|' +
   String.raw`\s+|(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?|[a-z]_(?:\d+|[a-z]\d*|□)|` + names.join('|') + '|[a-z]|.', 'g');
 
 const numeric = part => /^[\d.]/.test(part);
@@ -123,6 +127,14 @@ function tokenize(source, positions, offset = 0, draft = false, complex = false)
     positions?.push(offset + match.index);
   }
   return tokens;
+}
+
+// Use the parser's token boundaries when disambiguating a local variable
+// and an order or point in a partially entered call, e.g. n in sin(x).
+export function mentionsVariable(body, name, complex) {
+  const tokens = normalize(body).matchAll(complex ? complexPattern : pattern);
+  for (const match of tokens) if (match[0] === name) return true;
+  return false;
 }
 
 function parseRow(text, functionNames, spatial = false, draft = false) {
@@ -192,9 +204,13 @@ function parseRow(text, functionNames, spatial = false, draft = false) {
       const alias = token.startsWith('d/d');
       // A lone second argument is a point unless it names a coordinate
       // or a parameter written in the body.
-      const namedAxis = separators.length === 1 && tokens[end + 2] === ')' &&
-        (coordinate(candidate) || (parameter(candidate) && tokens.slice(index, end).includes(candidate)));
-      const explicit = !alias && (integrate ? separators.length === 3 : separators.length === 2 || namedAxis);
+      const namedAxis = coordinate(candidate) || (parameter(candidate) && tokens.slice(index,end).includes(candidate));
+      // Keep diff(expr; variable; point) backward compatible. diffn has
+      // an order argument before the optional evaluation point.
+      const ordered = token === 'diffn' || (token === 'diff' && separators.length === 3);
+      const explicit = !alias && (integrate ? separators.length === 3 : ordered ?
+        separators.length >= 3 || (separators.length === 2 && tokens[end+2] === ';' && namedAxis) :
+        separators.length === 2 || (separators.length === 1 && tokens[end+2] === ')' && namedAxis));
       let binder = alias ? token.at(-1) : explicit ? candidate : undefined;
       if (complex && !integrate && (binder === 'x' || binder === 'y'))
         throw Error('Для комплексной функции укажите z или локальную переменную');
@@ -214,7 +230,11 @@ function parseRow(text, functionNames, spatial = false, draft = false) {
       if (explicit) index += 2;
       const scope = { body, binder, binderAt: explicit ? positions[end + 1] : undefined };
       if (!integrate) {
-        let arg;
+        let arg, order;
+        if (ordered) {
+          if (tokens[index++] !== ';') throw Error('Укажите порядок производной, например diffn(x^3; x; 2)');
+          order = expression();
+        }
         if (tokens[index] === ')') {
           index++;
           arg = variable(binder);
@@ -222,7 +242,7 @@ function parseRow(text, functionNames, spatial = false, draft = false) {
           if (tokens[index++] !== ';') throw Error('Пример производной в точке — diff(y^2; y; 3)');
           arg = group();
         }
-        return { ...scope, token: 'diff', op: derivative, partial, arg };
+        return { ...scope, token: ordered ? token : 'diff', op: derivative, partial, arg, order };
       }
       const limit = () => {
         if (tokens[index++] !== ';') throw Error('Укажите оба предела, например int(x^2; 0; 1)');
@@ -264,6 +284,7 @@ function parseRow(text, functionNames, spatial = false, draft = false) {
     }
     function expression(min = 0) {
       const first = index, at = positions[index], token = tokens[index++];
+      if (token === undefined) throw Error('Введите число, переменную или функцию');
       let node;
       if (numeric(token)) node = { op: 0, value: +token };
       else if (token === 'inf' || token === 'infinity')
@@ -285,7 +306,7 @@ function parseRow(text, functionNames, spatial = false, draft = false) {
       else if (token === '+' || token === '-') {
         const arg = expression(3);
         node = token === '-' ? { op: 7, arg } : { positive: true, arg };
-      } else if (token === 'int' || token === 'diff' || token.startsWith('d/d')) {
+      } else if (token === 'int' || token === 'diff' || token === 'diffn' || token.startsWith('d/d')) {
         node = calculus(token);
       } else if (Object.hasOwn(builtins, token)) {
         if (tokens[index] === undefined) throw Error('Нужен аргумент ' + token + (complex ? '(z)' : '(x)'));
@@ -300,11 +321,12 @@ function parseRow(text, functionNames, spatial = false, draft = false) {
         node = { name: token };
         const signature = functionNames.get(token);
         if (tokens[index] === "'") {
-          index++;
+          const primes = [];
+          while (tokens[index] === "'") primes.push(positions[index++]);
           if (!signature) throw Error('Сначала задайте функцию ' + token + '(x)');
           if (signature.length > 1) throw Error('Укажите переменную, например diff(' + token + '; x)');
           if (tokens[index++] !== '(') throw Error("Нужен аргумент " + token + "'(x)");
-          node = { op: derivative, binder: signature, prime: true,
+          node = { op: derivative, binder: signature, prime: primes,
             body: { name: token, arg: implicitAxis(signature) }, arg: group() };
         } else if (signature) {
           if (tokens[index] === '(') {
@@ -329,7 +351,7 @@ function parseRow(text, functionNames, spatial = false, draft = false) {
       if (token !== '(' && token !== '-' && token !== '+' &&
           (token === '|' || tokens[first + 1] === '(' || node.prime) &&
           (node.body || node.arg?.token !== undefined)) {
-        node.open = positions[first + (node.prime ? 2 : token === '|' ? 0 : 1)];
+        node.open = positions[first + (node.prime ? 1 + node.prime.length : token === '|' ? 0 : 1)];
         node.close = positions[index - 1];
       }
       // Postfix factorial binds more tightly than powers and unary signs.
@@ -466,7 +488,7 @@ export function draftFormula(text, offsets, names, spatial) {
   } catch { return {}; }
 }
 
-function ruleSettings(settings) {
+function ruleSettings(settings, node) {
   const { method, intervals, tolerance } = { ...defaultIntegral, ...settings };
   if (!Object.hasOwn(rules, method)) throw Error('Выберите метод интегрирования');
   if (method === 'kronrod') {
@@ -475,6 +497,16 @@ function ruleSettings(settings) {
     return [rules[method], eps];
   }
   const n = Number(intervals);
+  if (gaussianRule(method)) {
+    const rays = [node.left, node.arg].filter(limit => Math.abs(limit.value) === Infinity).length;
+    if (method === 'hermite' && rays !== 2)
+      throw Error('Для квадратуры Гаусса — Эрмита задайте пределы −∞ и +∞');
+    if (method === 'laguerre' && rays !== 1)
+      throw Error('Для квадратуры Гаусса — Лагерра нужен один бесконечный предел');
+    if (!Number.isInteger(n) || n < 1 || n > 128)
+      throw Error('Число узлов N должно быть целым от 1 до 128');
+    return [rules[method], n];
+  }
   if (!Number.isInteger(n) || n < 1 || n > 100000)
     throw Error('Число разбиений N должно быть целым от 1 до 100 000');
   if (method === 'simpson' && n % 2) throw Error('Для метода Симпсона задайте чётное N');
@@ -488,7 +520,7 @@ function dynamic(code, start = 0, end = code.length, sums = 0, scopes = 0) {
     const op = code[i], arg = code[i+1];
     if (op === 1 || op === 28 || op === axisZ || (op === local && arg >= sums) ||
         (op === bound && arg >= scopes)) return true;
-    if (op >= derivative && op <= sum) {
+    if (isBlock(op)) {
       if (dynamic(code, i+2, i+2+2*arg, sums + (op === sum), scopes + (op !== sum))) return true;
       i += 2*arg;
     }
@@ -506,7 +538,7 @@ function previewParameters(code, locals, scopes) {
   function collect(start, end, sums, depth) {
     for (let i=start; i<end; i+=2) {
       const op = code[i], arg = code[i+1];
-      if (op >= derivative && op <= sum) {
+      if (isBlock(op)) {
         collect(i+2, i+2+2*arg, sums+(op === sum), depth+(op !== sum));
         i += 2*arg;
       } else if ((op === local && arg >= sums) || (op === bound && arg >= depth)) {
@@ -587,7 +619,7 @@ function encode(root, bindings, { integrals = [], cache = [] } = {}, evaluate, t
         if (args?.[op]) inline(code, args[op], null, depth, scopeDepth);
         else if (op === local) emit(code, op, arg < depth ? arg : arg + shift);
         else if (op === bound) emit(code, op, arg < scopeDepth ? arg : arg + scopeShift);
-        else if (op >= derivative && op <= sum) {
+        else if (isBlock(op)) {
           const offset = code.length;
           emit(code, op);
           copy(i+2, i+2+2*arg, depth + (op === sum), scopeDepth + (op !== sum));
@@ -604,7 +636,7 @@ function encode(root, bindings, { integrals = [], cache = [] } = {}, evaluate, t
     if (code.at(-2) !== gamma) return false;
     for (let i = start; i < code.length; i += 2) {
       if (i === code.length - 2) return true;
-      if (code[i] >= derivative && code[i] <= sum) i += 2*code[i+1];
+      if (isBlock(code[i])) i += 2*code[i+1];
     }
     return false;
   }
@@ -652,13 +684,38 @@ function encode(root, bindings, { integrals = [], cache = [] } = {}, evaluate, t
       visit(node.arg, args);
       const index = node.integral;
       if (index === undefined) {
-        if (body.some((op, i) => !(i % 2) && op === derivative))
-          throw Error('Поддерживается первая производная');
-        emit(args, derivative, body.length / 2);
+        const order = [];
+        if (node.order) visit(node.order, order);
+        else emit(order, 0, node.prime?.length ?? 1);
+        // A derivative applied directly to the same local variable is
+        // another Taylor coefficient. This also covers inlined g(x)=f'(x).
+        if (body[0] === bound && body[1] === 0) {
+          if (body[2] === derivative && body[3]*2 === body.length-4) {
+            emit(order,0,1);
+            emit(order,binary['+']);
+            body.splice(0,4);
+          } else if (body[2] === 0 && body[4] === higher && body[5]*2 === body.length-6) {
+            emit(order,0,body[3]);
+            emit(order,binary['+']);
+            body.splice(0,6);
+          }
+        }
+        if (body.some((op,i) => !(i%2) && isDerivative(op)))
+          throw Error('Для повторной производной по одной переменной используйте diffn');
+        let n = order.length === 2 && order[0] === 0 ? order[1] : undefined;
+        if (n === undefined && evaluate && !dynamic(order)) n = evaluate(new Float64Array(order));
+        if (n !== undefined && (!Number.isInteger(n) || n < 1 || n > 64))
+          throw Error('Порядок производной должен быть целым числом от 1 до 64');
+        if (n === 1) emit(args, derivative, body.length / 2);
+        else {
+          if (n === undefined) append(args, order);
+          else emit(args, 0, n);
+          emit(args, higher, body.length / 2);
+        }
       } else {
         if (body.some((op, i) => !(i % 2) && isIntegral(op)))
           throw Error('Вложенный интеграл должен вычисляться независимо от внешних переменных');
-        const [op, parameter] = ruleSettings(integrals[index]);
+        const [op, parameter] = ruleSettings(integrals[index], node);
         if (evaluate && !evaluate.complex && !dynamic(args))
           checkGammaInterval(body, args, split, node, bindings, evaluate);
         emit(args, 0, parameter);

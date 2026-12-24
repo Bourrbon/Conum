@@ -1,4 +1,5 @@
 #include "contour.hpp"
+#include "intercepts.hpp"
 #include "surface.hpp"
 
 // Only the wire buffers and the selected expression persist across Wasm calls.
@@ -10,6 +11,7 @@ using conum::Sampler;
 constinit Program::Input input{};
 constinit Program selected{};
 constinit Sampler::Output output{};
+constinit conum::Intercepts::Output hits{};
 constinit conum::Surface surface{};
 constinit conum::cx::Complex result{};
 constinit conum::quadrature::Trace preview{};
@@ -88,6 +90,17 @@ unsigned integration_count() noexcept { return selected.integrals(); }
 double evaluate_plane(double u, double v, unsigned axis, double fixed, unsigned component, bool implicit) noexcept {
     selected.begin_batch();
     return conum::PlaneFunction{selected, axis, fixed, component, implicit}(u,v);
+}
+
+[[clang::export_name("hits")]]
+auto axis_hits() noexcept -> conum::Intercepts::Hit* { return hits; }
+
+[[clang::export_name("intercepts")]]
+unsigned intercepts(double width, double height, double sx, double sy, double ox, double oy,
+                    bool log_x, bool log_y, bool implicit) noexcept {
+    selected.begin_batch();
+    const conum::Viewport view{width, height, ox, oy, {sx, log_x}, {sy, log_y}};
+    return conum::Intercepts{selected,view,hits}.run(implicit);
 }
 
 [[clang::export_name("samplePlane")]]

@@ -24,8 +24,17 @@ class Program {
         sum = 34, index = 35, axis_z = 36, bound = 37,
         imaginary = 38, real_part = 39, imag_part = 40, phase = 41, conjugate = 42,
         gamma = 43, log_gamma = 44, acot = 45, asinh = 46, acosh = 47, atanh = 48,
-        count,
+        hermite = 49, laguerre = 50, higher = 51, count,
     };
+
+    static constexpr bool block(Op op) noexcept {
+        return (op >= Op::derivative && op <= Op::sum) || op == Op::hermite || op == Op::laguerre || op == Op::higher;
+    }
+    static constexpr Rule integration_rule(Op op) noexcept {
+        if (op == Op::hermite) return Rule::hermite;
+        if (op == Op::laguerre) return Rule::laguerre;
+        return static_cast<Rule>(static_cast<unsigned>(op) - static_cast<unsigned>(Op::midpoint));
+    }
 
     struct Instruction {
         Op op;
@@ -68,7 +77,7 @@ class Program {
             unsigned depth = 0;
             for (unsigned j = a+1; j < b-1; ++j) {
                 const auto op = instructions_[j].op;
-                if (local(j) || (op >= derivative && op <= sum)) return;
+                if (local(j) || block(op)) return;
                 if (op == constant || op == axis_x || op == axis_y || op == axis_z ||
                     op == imaginary || op == index || op == bound) ++depth;
                 else if (op >= add && op <= power) {
@@ -154,13 +163,13 @@ private:
                 if (!(argument >= 0 && argument < count && __builtin_floor(argument) == argument))
                     return false;
                 ++depth;
-            } else if (op >= Op::derivative && op <= Op::sum) {
-                const bool derivative = op == Op::derivative;
+            } else if (block(op)) {
+                const bool derivative = op == Op::derivative || op == Op::higher;
                 const bool sum = op == Op::sum;
                 const bool integrate = !sum && !derivative;
                 if ((derivative && diff) || (integrate && integral) || (sum && sums >= max_sums))
                     return false;
-                const unsigned arity = derivative ? 1u : sum ? 2u : 3u;
+                const unsigned arity = op == Op::derivative ? 1u : sum || derivative ? 2u : 3u;
                 if (depth < arity) return false;
                 if (!(argument >= 1 && argument < end - i && __builtin_floor(argument) == argument))
                     return false;
@@ -273,12 +282,17 @@ private:
                     indices_[sums - 1 - static_cast<unsigned>(argument)];
                 continue;
             }
-            if (op >= derivative && op <= sum) {
+            if (block(op)) {
                 const auto length = static_cast<unsigned>(argument);
                 const auto begin = i + 1, finish = begin + length;
                 if (op == derivative) {
                     top = __builtin_isfinite(top) ?
                         run<true>(begin, finish, x, y, z, sums, {top, scope.current, 0}) : __builtin_nan("");
+                } else if (op == higher) {
+                    const double point = stack[--depth];
+                    const auto value = nth(begin,finish,{x,y,z},sums,point,scope.current,top);
+                    if (!value.finite() || value.im != 0) return cx::nan;
+                    top = value.re;
                 } else if (op == sum) {
                     constexpr double safe = 9007199254740991.;
                     const double lo = __builtin_ceil(stack[--depth]), hi = __builtin_floor(top);
@@ -307,7 +321,7 @@ private:
                     top = total.value;
                     slope = tangent_sum.value;
                 } else {
-                    const auto rule = static_cast<Rule>(static_cast<unsigned>(op) - static_cast<unsigned>(midpoint));
+                    const auto rule = integration_rule(op);
                     const double upper = stack[--depth], lower = stack[--depth];
                     const double parameter = top;
                     const auto inputs = captures_[i];
@@ -419,6 +433,10 @@ private:
     }
 
     using Complex = cx::Complex;
+    struct Axes { Complex x,y,z; };
+    [[nodiscard]] Complex nth(unsigned begin, unsigned end, Axes axes, unsigned sums,
+                              Complex point, Complex outer, Complex order) const noexcept;
+    [[nodiscard]] static Complex scalar(Op op, Complex a, Complex b) noexcept;
     struct Dual {
         Complex value, slope;
     };
@@ -474,3 +492,5 @@ private:
 } // namespace conum
 
 #include "complex_program.hpp"
+
+#include "series_program.hpp"

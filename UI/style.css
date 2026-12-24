@@ -199,6 +199,17 @@ h1 { font-size: 18px; font-weight: 600; letter-spacing: -.3px; }
 .caret { width: 2px; transform: translateX(-1px); animation: blink 1.1s step-end infinite; }
 @keyframes blink { 55% { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .caret { animation: none; } }
+#argument-hint {
+  position: fixed; z-index: 4; width: max-content; pointer-events: none; user-select: none;
+  padding: 10px 13px; font-size: 13px; color: var(--secondary); box-shadow: var(--popup-shadow);
+  overflow-wrap: anywhere;
+}
+#argument-hint .signature { font: 14px/1.95 Consolas, monospace; color: var(--text); }
+#argument-hint b { color: var(--accent); }
+#argument-hint mark { background: var(--pale); color: var(--accent); font-weight: 600; padding: 3px 4px; border-radius: 4px; }
+#argument-hint .argument { margin-top: 4px; }
+#argument-hint .example { margin-top: 5px; font-size: 12px; color: var(--muted); }
+:is(.collapsed,.expanded) #argument-hint { display: none; }
 .rhs input::placeholder { font: 15px "Segoe UI", sans-serif; color: var(--subtle); }
 .row.muted .equation:not(:focus-within) { opacity: .5; }
 .reading { display: contents; }
@@ -207,6 +218,7 @@ h1 { font-size: 18px; font-weight: 600; letter-spacing: -.3px; }
   font: 19px/1.25 var(--math); font-variant-numeric: tabular-nums;
   background: var(--hover); color: var(--secondary); margin-right: 5px; user-select: all;
 }
+.result::before { content: "= "; user-select: none; }
 .result.below { grid-column: 2 / -1; grid-row: 2; margin: 0 6px 4px 0; max-width: 100%; overflow-wrap: anywhere; }
 .integrals, .calculus .reading {
   grid-column: 2 / -1; min-width: 0; margin: 3px 6px 3px 12px;
@@ -226,16 +238,22 @@ h1 { font-size: 18px; font-weight: 600; letter-spacing: -.3px; }
 .integral select:hover, .integral label:hover { border-color: var(--subtle); }
 .integral label span { font: italic 16px/1 var(--math); color: var(--muted); }
 .integral input { border: none; background: none; outline: none; min-width: 0; width: 100%; padding: 0; }
-.quadrature { grid-column: 1 / -1; min-width: 0; font-size: 12px; }
-.quadrature summary { color: var(--accent); cursor: pointer; width: fit-content; padding: 2px 0; }
-.quadrature[open] { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 6px 9px; }
-.quadrature .slice { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
-.quadrature .slice:not(:empty) { margin-top: 6px; }
-.quadrature .slice :is(label, select) { height: 27px; padding: 0 5px; }
-.quadrature .slice input { width: 47px; font-variant-numeric: tabular-nums; }
-.quadrature svg { display: block; width: 100%; max-height: 260px; color: var(--secondary); }
-.quadrature .caption { color: var(--muted); line-height: 1.45; }
-.quadrature input[type=range] { accent-color: var(--accent); cursor: ew-resize; }
+.show-quadrature { grid-column: 1 / -1; justify-self: start; color: var(--accent); font-size: 12px; padding: 2px 0; }
+.show-quadrature:hover { text-decoration: underline; }
+#quadrature {
+  position: absolute; bottom: 14px; left: 14px; display: grid; grid-template-columns: minmax(0,1fr) 26px;
+  max-width: min(460px, 100% - 86px); max-height: 36%; overflow: auto; align-items: center;
+  font-size: 13px; padding: 6px 6px 6px 12px; color: var(--secondary); touch-action: auto;
+}
+#quadrature .caption { line-height: 1.4; }
+#quadrature button { width: 26px; height: 26px; border-radius: 6px; }
+#quadrature button:hover { background: var(--hover); }
+#quadrature .slice { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; grid-column: 1/-1; }
+#quadrature .slice:not(:empty) { margin-top: 4px; }
+#quadrature :is(input, select) { color: var(--text); background: var(--hover); border: 0; border-radius: 5px; height: 27px; padding: 0 5px; }
+#quadrature .slice input { width: 58px; margin-left: 5px; font-variant-numeric: tabular-nums; }
+#quadrature input[type=range] { grid-column: 1/-1; width: 100%; accent-color: var(--accent); cursor: ew-resize; }
+#plot:has(#quadrature:not([hidden])) :is(#complex-views, #section-controls, #section-toggle) { display: none; }
 .calculus .reading { display: flex; align-items: center; flex-wrap: wrap; gap: 3px 6px; }
 .calculus .reading:has(.timings[hidden] + .result[hidden]) { display: none; }
 .calculus .result { margin: 0 0 0 auto; max-width: 100%; overflow-wrap: anywhere; }
@@ -287,7 +305,8 @@ h1 { font-size: 18px; font-weight: 600; letter-spacing: -.3px; }
 .keyboard-header { display: flex; flex: none; align-items: center; padding-right: 12px; }
 #toggle-keys { flex: 1; justify-content: flex-start; padding-left: 21px; height: 50px; font-size: 14px; color: var(--secondary); font-weight: 500; }
 #toggle-trig { padding: 0 9px; height: 32px; color: var(--accent); background: var(--pale); font-size: 14px; font-weight: 500; }
-#toggle-trig:hover { background: var(--pale-hover); }
+#add-higher { margin-right: 5px; padding: 0 7px; height: 32px; font: italic 17px var(--math); color: var(--accent); background: var(--pale); }
+#add-higher:hover, #toggle-trig:hover { background: var(--pale-hover); }
 #toggle-keys:hover { color: var(--accent); }
 #toggle-keys .keyboard { width: 21px; height: 21px; }
 #toggle-keys[aria-expanded=false] .chevron-down { transform: rotate(180deg); }
@@ -470,6 +489,9 @@ kbd, code { padding: 2px 6px; border-radius: 4px; background: var(--pale); color
   .zoom:before { width: 1px; height: 26px; }
 }
 @container (width < 359px) {
+  #toggle-keys { padding-left: 8px; gap: 4px; font-size: 13px; }
+  #toggle-trig { padding: 0 5px; font-size: 12px; }
+  .keyboard-header { padding-right: 6px; }
   .row { padding-inline: 22px 6px; }
   .row .grip { width: 21px; margin-left: -21px; }
   .equation { margin-inline: 7px 4px; font-size: 20px; }
