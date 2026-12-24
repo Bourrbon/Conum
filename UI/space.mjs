@@ -6,15 +6,14 @@ export const initialOrbit = () => ({ yaw: .65, pitch: .78, zoom: 1, focus: [0,0,
 
 // Keep the picked point at the same place in the newly sampled cube.
 // In empty space use the plane through the center facing the camera.
-export function anchorZoom(orbit, before, after, point, destination, hit) {
+export function anchorZoom(orbit, before, after, point, hit) {
   const depth = hit ? before.depth.reduce((sum,n,i) =>
     sum + n*(hit[i]-before.centers[i])/before.radii[i], 0) : 0;
   const horizontal = (point.x-before.width/2)/before.scale;
   const vertical = (before.centerY-point.y)/before.scale;
   orbit.focus = before.radii.map((r,i) => {
     const position = horizontal*before.right[i] + vertical*before.up[i] + depth*before.depth[i];
-    const motion = ((destination.x-point.x)*before.right[i] - (destination.y-point.y)*before.up[i])/before.scale;
-    const shift = before.centers[i]-after.centers[i] + position*(r-after.radii[i]) - motion*after.radii[i];
+    const shift = before.centers[i]-after.centers[i] + position*(r-after.radii[i]);
     const limit = before.logs[i] ? 300 : 1e8;
     return Math.max(-limit, Math.min(limit, orbit.focus[i]+shift));
   });

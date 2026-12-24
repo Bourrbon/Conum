@@ -12,6 +12,7 @@ export const defaultSettings = () => ({ grid: true, minor: true, axes: true, lab
 const xAt = (v, px) => axisValue((px - v.ox) / v.sx, v.logX);
 const yAt = (v, py) => axisValue((v.oy - py) / v.sy, v.logY);
 const zooms = cam => [cam.zoom, cam.zoomY ?? cam.zoom, cam.zoomZ ?? cam.zoom];
+const pinchSensitivity = 1.2;
 
 export function createPlot(kernel, readCurves, save) {
   const plot = document.querySelector('#plot');
@@ -30,6 +31,7 @@ export function createPlot(kernel, readCurves, save) {
   let spatial = false, complex = false, space;
   const settings = defaultSettings();
   const pointers = new Map();
+  let pair, pairMoved = false, pinching = false;
   const samples = new WeakMap();
   let colors, frame = 0, gridKey = '', moved = false;
   const renderer = createRenderer(document.querySelector('#curves'), () => redraw());
@@ -90,6 +92,8 @@ export function createPlot(kernel, readCurves, save) {
     ctx.restore();
   }
   function draw() {
+    // Both touch pointers report separately. Use their positions from the same frame.
+    if (pairMoved) updatePair();
     frame = 0;
     const v = view();
     const curves = readCurves();
@@ -127,7 +131,7 @@ export function createPlot(kernel, readCurves, save) {
     redraw();
     save();
   }
-  function zoomBy(factor, point, axis, destination = point) {
+  function zoomBy(factor, point, axis) {
     const cam = spatial ? activeOrbit : camera;
     const before = view();
     const scene = spatial && point && projection(before, cam);
@@ -138,7 +142,7 @@ export function createPlot(kernel, readCurves, save) {
     cam.zoomY = next[1];
     if (spatial) {
       cam.zoomZ = next[2];
-      if (scene) anchorZoom(cam, scene, projection(before, cam), point, destination, space.hit(point)?.position);
+      if (scene) anchorZoom(cam, scene, projection(before, cam), point, space.hit(point)?.position);
       redraw();
       save();
       return;
@@ -160,6 +164,7 @@ export function createPlot(kernel, readCurves, save) {
     updateCamera(camera.x - dx / sx, camera.y + dy / sy);
   }
   function panGround(dx, dy) {
+    if (!spatial) return pan(dx, dy);
     const v = projection(view(), activeOrbit);
     // Invert the projection on XY. Near an edge-on view, smoothly limit
     // depth travel as the vertical component of the plane disappears.
@@ -171,6 +176,22 @@ export function createPlot(kernel, readCurves, save) {
     }
     redraw();
     save();
+  }
+  function readPair() {
+    const [a,b] = pointers.values();
+    return { x: (a.x+b.x)/2, y: (a.y+b.y)/2, distance: Math.hypot(a.x-b.x, a.y-b.y) };
+  }
+  function updatePair() {
+    pairMoved = false;
+    const next = readPair();
+    // Accumulate small changes until the fingers clearly spread or close.
+    if (pair.distance > 0 && next.distance > 0) {
+      if (Math.abs(next.distance - pair.distance) >= 4) pinching = true;
+      if (!pinching) next.distance = pair.distance;
+      if (next.distance !== pair.distance) zoomBy((next.distance / pair.distance) ** pinchSensitivity, pair);
+    }
+    if (next.x !== pair.x || next.y !== pair.y) panGround(next.x-pair.x, next.y-pair.y);
+    pair = next;
   }
   function home() {
     if (!spatial) Object.assign(camera, initialCamera(), { zoomY: 1 });
@@ -294,23 +315,55 @@ export function createPlot(kernel, readCurves, save) {
   }
   document.addEventListener('keyup', e => { if (e.key === 'Shift') clearAxis(); });
   window.addEventListener('blur', clearAxis);
+  let lastScroll = -Infinity;
   plot.addEventListener('wheel', e => {
     e.preventDefault();
     const p = position(e);
     const target = e.shiftKey ? axisAt(p) : undefined;
     showAxis(p,target);
+    plot.focus({ preventScroll: true });
+    // Touchpads send pixel scrolls and Ctrl+wheel for pinch. Keep fast steps
+    // in the same scroll burst even when they grow as large as wheel ticks.
+    // At fractional display scaling even a discrete mouse tick can be fractional.
+    const wheelTick = e.wheelDeltaY && e.wheelDeltaY % 120 === 0;
+    const smooth = e.deltaX || Math.abs(e.deltaY) < 50 || (!wheelTick && !Number.isInteger(e.deltaY));
+    if (!target && !e.ctrlKey && e.deltaMode === 0 && (smooth || e.timeStamp - lastScroll < 150)) {
+      lastScroll = e.timeStamp;
+      panGround(-e.deltaX, -e.deltaY);
+      return;
+    }
+    lastScroll = -Infinity;
     // Shift+wheel may arrive as horizontal scrolling on Windows.
     const delta = (e.deltaY || e.deltaX) * (e.deltaMode === 1 ? 18 : 1);
-    zoomBy(Math.exp(clamp(-delta * .0018, -.65, .65)), p, target?.axis);
-    plot.focus({ preventScroll: true });
+    const sensitivity = e.ctrlKey ? pinchSensitivity : 1;
+    zoomBy(Math.exp(clamp(-delta * .0018 * sensitivity, -.65, .65)), p, target?.axis);
   }, { passive: false });
+  // Safari on macOS reports pinch as a cumulative scale instead of Ctrl+wheel.
+  let gestureScale;
+  plot.addEventListener('gesturestart', e => {
+    e.preventDefault();
+    if (!pointers.size) gestureScale = e.scale;
+  }, { passive: false });
+  plot.addEventListener('gesturechange', e => {
+    e.preventDefault();
+    if (gestureScale && !pointers.size && e.scale > 0) {
+      const point = Number.isFinite(e.clientX) && Number.isFinite(e.clientY) ? position(e) : hover;
+      zoomBy((e.scale / gestureScale) ** pinchSensitivity, point);
+      gestureScale = e.scale;
+    }
+  }, { passive: false });
+  plot.addEventListener('gestureend', () => { gestureScale = undefined; });
   plot.addEventListener('pointerdown', e => {
-    const middle = spatial && e.pointerType === 'mouse' && e.button === 1;
+    const middle = e.pointerType === 'mouse' && e.button === 1;
     if (e.target !== plot || (e.button !== 0 && !middle) || pointers.size === 2) return;
     if (middle) e.preventDefault();
     plot.setPointerCapture(e.pointerId);
     const p = position(e);
     pointers.set(e.pointerId, p);
+    if (pointers.size === 2) {
+      pair = readPair();
+      pinching = false;
+    }
     moved = middle || pointers.size > 1;
     clearAxis();
     if (e.shiftKey && !moved) showAxis(p,axisAt(p));
@@ -329,18 +382,12 @@ export function createPlot(kernel, readCurves, save) {
     }
     if (!moved && Math.hypot(p.x-last.x, p.y-last.y) < 3) return;
     moved = true;
-    if (spatial && e.pointerType === 'mouse' && (e.buttons & 4)) {
+    if (e.pointerType === 'mouse' && (e.buttons & 4)) {
       clearAxis();
       panGround(p.x-last.x, p.y-last.y);
     } else if (pointers.size === 2) {
-      const other = [...pointers.values()].find(pt => pt !== last);
-      const d1 = Math.hypot(last.x-other.x, last.y-other.y);
-      const d2 = Math.hypot(p.x-other.x, p.y-other.y);
-      if (d1 > 0 && d2 > 0) {
-        const midpoint = pt => ({ x: (pt.x+other.x)/2, y: (pt.y+other.y)/2 });
-        if (spatial) zoomBy(d2/d1, midpoint(last), undefined, midpoint(p));
-        else zoomBy(d2/d1, other);
-      }
+      pairMoved = true;
+      redraw();
     } else if (e.shiftKey) {
       const dx = p.x-last.x, dy = p.y-last.y;
       drag ??= axisAt(last, { x: dx, y: dy });
@@ -353,7 +400,9 @@ export function createPlot(kernel, readCurves, save) {
     pointers.set(e.pointerId, p);
   });
   function release(e) {
-    if (!pointers.delete(e.pointerId)) return;
+    if (!pointers.has(e.pointerId)) return;
+    if (pairMoved) updatePair();
+    pointers.delete(e.pointerId);
     clearAxis();
     if (pointers.size || e.type !== 'pointerup') return;
     const p = position(e);
@@ -366,7 +415,7 @@ export function createPlot(kernel, readCurves, save) {
   plot.addEventListener('pointercancel', release);
   plot.addEventListener('lostpointercapture', release);
   plot.addEventListener('auxclick', e => {
-    if (spatial && e.target === plot && e.button === 1) e.preventDefault();
+    if (e.target === plot && e.button === 1) e.preventDefault();
   });
   plot.addEventListener('pointerleave', e => {
     hover = undefined;

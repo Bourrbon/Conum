@@ -40,7 +40,7 @@ const coordinates = { x: 1, y: 28, z: axisZ };
 const implicitAxis = symbol => ({ op: coordinates[symbol], symbol });
 const isIntegral = op => op > derivative && op < sum;
 const rules = { midpoint: 30, trapezoid: 31, simpson: 32, kronrod: 33 };
-export const defaultIntegral = { method: 'kronrod', intervals: '128', tolerance: '1e-8' };
+export const defaultIntegral = { method: 'kronrod', intervals: '128', tolerance: '1e-11' };
 
 // Keep decimal commas in ordinary expressions and in semicolon-separated
 // calls. Accept comma-separated arguments when that call has no semicolons.
