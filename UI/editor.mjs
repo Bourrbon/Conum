@@ -47,7 +47,7 @@ export function argumentHint(text, cursor, complex = false) {
   for (let i=0; i<text.length; i++) {
     const ch = text[i];
     if (ch === '(') {
-      const match = text.slice(0,i).match(/(integral|int|∫|sum|∑|σ|diffn?|d\s*\/\s*d[xyz])\s*$/i);
+      const match = text.slice(0,i).match(/(integral|int|∫|sum|∑|σ|approx|diffn?|d\s*\/\s*d[xyz])\s*$/i);
       const name = match?.[1].toLowerCase().replace(/\s/g,'');
       const frame = { name, start:i+1, end:text.length, semi:[], comma:[] };
       stack.push(frame);
@@ -73,7 +73,11 @@ export function argumentHint(text, cursor, complex = false) {
   const expr = ['выражение','Выражение для дифференцирования'];
   const point = ['точка','Точка вычисления производной'];
   let args, example;
-  if (['sum','∑','σ'].includes(name)) {
+  if (name === 'approx') {
+    if (complex) return;
+    args = [['функция','Функция одной переменной'],['от','Левая граница отрезка'],['до','Правая граница отрезка']];
+    example = 'approx(sin(x); -π; π)';
+  } else if (['sum','∑','σ'].includes(name)) {
     args = [['слагаемое','Общий член суммы'],['индекс','Индекс суммирования'],
       ['от','Начальное значение индекса'],['до','Конечное значение индекса']];
     example = 'sum(n²; n; 1; 10)';

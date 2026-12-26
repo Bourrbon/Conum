@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../Numerical Methods/quadrature.hpp"
+#include "../Numerical Methods/approximation.hpp"
 #include "gamma.hpp"
 
 namespace conum {
@@ -24,7 +25,8 @@ class Program {
         sum = 34, index = 35, axis_z = 36, bound = 37,
         imaginary = 38, real_part = 39, imag_part = 40, phase = 41, conjugate = 42,
         gamma = 43, log_gamma = 44, acot = 45, asinh = 46, acosh = 47, atanh = 48,
-        hermite = 49, laguerre = 50, higher = 51, count,
+        hermite = 49, laguerre = 50, higher = 51, minimum = 52, maximum = 53,
+        average = 54, geometric_mean = 55, polynomial = 56, expansion, fourier, spline, pade, count,
     };
 
     static constexpr bool block(Op op) noexcept {
@@ -133,6 +135,15 @@ public:
     [[nodiscard]] bool complex_ray() const noexcept { return complex_ray_; }
     [[nodiscard]] bool exhausted() const noexcept { return remaining_ < 0; }
 
+    [[nodiscard]] bool expand(double center, unsigned degree, bool use_y, double* output) const noexcept {
+        if (complex_ || !size_ || exhausted()) return false;
+        if (degree == 0) {
+            output[0] = use_y ? (*this)(0,center) : (*this)(center);
+            return __builtin_isfinite(output[0]);
+        }
+        return nth(0,size_,{},0,center,0,degree,output,use_y ? Op::axis_y : Op::axis_x).finite();
+    }
+
     [[nodiscard]] double operator()(double x, double y = 0, double z = 0) const noexcept {
         if (complex_ || size_ == 0 || exhausted()) return __builtin_nan("");
         return run<false>(0, size_, x, y, z, 0, {});
@@ -197,6 +208,21 @@ private:
                 }
                 depth -= arity - 1;
                 i += length;
+            } else if (op >= Op::polynomial && op <= Op::pade) {
+                if (complex_ || !(argument >= 0 && argument < 256 && __builtin_floor(argument) == argument))
+                    return false;
+                const unsigned terms = approximation::terms(static_cast<approximation::Method>(op),
+                                                            static_cast<unsigned>(argument));
+                const unsigned literals = terms+2;
+                if (!terms || depth <= literals) return false;
+                for (unsigned j = i-literals; j < i; ++j)
+                    if (instructions_[j].op != Op::constant || !__builtin_isfinite(instructions_[j].argument))
+                        return false;
+                depth -= literals;
+            } else if (op >= Op::minimum && op <= Op::geometric_mean) {
+                if (complex_ || !(argument >= 2 && argument <= depth && __builtin_floor(argument) == argument))
+                    return false;
+                depth -= static_cast<unsigned>(argument) - 1;
             } else if (op >= Op::add && op <= Op::power) {
                 if (depth < 2) return false;
                 --depth;
@@ -251,6 +277,45 @@ private:
             case cot:      return -(1 + value * value) * db;
             default:       return invalid;
         }
+    }
+
+    // Compensate cancellation, e.g. avg(1e20, 1, -1e20). A power-of-two
+    // scale leaves room for up to capacity terms near the double limit.
+    static double mean(unsigned n, const auto& term) noexcept {
+        double sum = 0, correction = 0, scale = 1;
+        for (unsigned j = 0; j < n; ++j) {
+            const double x = term(j);
+            if (!__builtin_isfinite(x)) return cx::nan;
+            if (scale == 1 && __builtin_fabs(x) >= 0x1p1015) {
+                scale = 1. / capacity;
+                sum *= scale;
+                correction *= scale;
+            }
+            const double y = x * scale, next = sum + y;
+            correction += __builtin_fabs(sum) >= __builtin_fabs(y) ? (sum-next)+y : (y-next)+sum;
+            sum = next;
+        }
+        return ((sum + correction) / n) / scale;
+    }
+
+    // Average logarithms instead of forming a potentially unrepresentable
+    // product. Check every argument even when another argument is zero.
+    static double geometric(unsigned n, const auto& term) noexcept {
+        double low = term(0), high = low;
+        for (unsigned j = 0; j < n; ++j) {
+            const double x = term(j);
+            if (x < 0 || !__builtin_isfinite(x)) return cx::nan;
+            if (x < low) low = x;
+            if (x > high) high = x;
+        }
+        if (low == 0 || low == high) return low;
+        if (n == 2) {
+            const double product = low * high;
+            if (__builtin_isnormal(product)) return __builtin_sqrt(product);
+            return __builtin_sqrt(low) * __builtin_sqrt(high);
+        }
+        const double value = math::exp(mean(n, [&](unsigned j) { return math::log(term(j)); }));
+        return value < low ? low : value > high ? high : value;
     }
 
     struct Primal { double value; bool depends; };
@@ -371,6 +436,72 @@ private:
                 continue;
             }
 
+            if (op >= polynomial && op <= pade) {
+                const auto method = static_cast<approximation::Method>(op);
+                const unsigned n = static_cast<unsigned>(argument);
+                stack[depth] = top;
+                depth -= approximation::terms(method,n)+2;
+                const double x0 = stack[depth], a = stack[depth+1], b = stack[depth+2];
+                const double* c = stack+depth+3;
+                if constexpr (diff) {
+                    depends = dependencies[depth];
+                    const auto v = approximation::evaluate(method,n,approximation::Dual{x0,slopes[depth]},a,b,c);
+                    top = v.value;
+                    slope = v.slope;
+                } else top = approximation::evaluate(method,n,x0,a,b,c);
+                if (!__builtin_isfinite(top)) return cx::nan;
+                continue;
+            }
+            if (op == average || op == geometric_mean) {
+                const unsigned n = static_cast<unsigned>(argument), base = depth + 1 - n;
+                stack[depth] = top;
+                const auto term = [&](unsigned j) { return stack[base+j]; };
+                top = op == average ? mean(n,term) : geometric(n,term);
+                if (!__builtin_isfinite(top)) return cx::nan;
+                if constexpr (diff) {
+                    slopes[depth] = slope;
+                    dependencies[depth] = depends;
+                    bool constant_zero = false;
+                    for (unsigned j = base; j <= depth; ++j) {
+                        depends |= dependencies[j];
+                        constant_zero |= stack[j] == 0 && !dependencies[j];
+                    }
+                    if (op == average) {
+                        slope = mean(n, [&](unsigned j) { return slopes[base+j]; });
+                    } else if (constant_zero) {
+                        slope = 0;
+                        depends = false;
+                    } else {
+                        // G' = G * avg(f_i' / f_i) for positive arguments.
+                        slope = top * mean(n, [&](unsigned j) { return slopes[base+j] / term(j); });
+                    }
+                }
+                depth = base;
+                continue;
+            }
+            if (op == minimum || op == maximum) {
+                const unsigned base = depth - static_cast<unsigned>(argument) + 1;
+                if (!__builtin_isfinite(top)) return cx::nan;
+                while (depth > base) {
+                    const double candidate = stack[--depth];
+                    if (!__builtin_isfinite(candidate)) return cx::nan;
+                    if (op == minimum ? candidate < top : candidate > top) {
+                        top = candidate;
+                        if constexpr (diff) {
+                            slope = slopes[depth];
+                            depends = dependencies[depth];
+                        }
+                    } else if constexpr (diff) {
+                        // Only a tie at the final extremum can make a corner.
+                        if (candidate == top) {
+                            if (slope != slopes[depth]) slope = cx::nan;
+                            depends |= dependencies[depth];
+                        }
+                    }
+                }
+                continue;
+            }
+
             const double operand = top, db = slope;
             if (op >= add && op <= power) {
                 top = stack[--depth];
@@ -435,7 +566,8 @@ private:
     using Complex = cx::Complex;
     struct Axes { Complex x,y,z; };
     [[nodiscard]] Complex nth(unsigned begin, unsigned end, Axes axes, unsigned sums,
-                              Complex point, Complex outer, Complex order) const noexcept;
+                              Complex point, Complex outer, Complex order, double* coefficients = nullptr,
+                              Op expansion_axis = Op::bound) const noexcept;
     [[nodiscard]] static Complex scalar(Op op, Complex a, Complex b) noexcept;
     struct Dual {
         Complex value, slope;

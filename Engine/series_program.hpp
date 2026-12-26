@@ -5,7 +5,8 @@
 namespace conum {
 
 inline auto Program::nth(unsigned begin, unsigned end, Axes axes, unsigned sums,
-                          Complex point, Complex outer, Complex order) const noexcept -> Complex {
+                          Complex point, Complex outer, Complex order, double* coefficients,
+                          Op expansion_axis) const noexcept -> Complex {
     using enum Op;
     using taylor::Series;
     if (order.im != 0 || !(order.re >= 1 && order.re <= taylor::limit) ||
@@ -67,6 +68,8 @@ inline auto Program::nth(unsigned begin, unsigned end, Axes axes, unsigned sums,
         return cx::invalid;
     };
 
+    Series variable(point);
+    variable.c[1] = 1;
     const auto evaluate = [&](auto& self, unsigned start, unsigned stop, unsigned level,
                               const Series& local, const Series& parent) -> Series {
         if (exhausted()) return cx::invalid;
@@ -74,6 +77,11 @@ inline auto Program::nth(unsigned begin, unsigned end, Axes axes, unsigned sums,
         unsigned depth = start;
         for (unsigned i=start; i<stop; ++i) {
             const auto [op,arg] = instructions_[i];
+            if (coefficients && op == expansion_axis) {
+                stack[depth++] = variable;
+                continue;
+            }
+            if (op == derivative || op == higher) return cx::invalid;
             switch (op) {
                 case constant: stack[depth++] = arg; continue;
                 case imaginary: stack[depth++] = Complex{0,arg}; continue;
@@ -83,6 +91,64 @@ inline auto Program::nth(unsigned begin, unsigned end, Axes axes, unsigned sums,
                 case index: stack[depth++] = indices_[level-1-static_cast<unsigned>(arg)]; continue;
                 case bound: stack[depth++] = arg == 0 ? local : parent; continue;
                 default: break;
+            }
+            if (op >= polynomial && op <= pade) {
+                const auto method = static_cast<approximation::Method>(op);
+                const unsigned parameter = static_cast<unsigned>(arg);
+                const unsigned terms = approximation::terms(method,parameter);
+                depth -= terms+3;
+                const double a = stack[depth+1].c[0].re, b = stack[depth+2].c[0].re;
+                double c[approximation::max_terms];
+                for (unsigned k = 0; k < terms; ++k) c[k] = stack[depth+3+k].c[0].re;
+                stack[depth] = approximation::evaluate(method,parameter,stack[depth],a,b,c);
+                if (!stack[depth++].c[0].finite()) return cx::invalid;
+                continue;
+            }
+            if (op == average || op == geometric_mean) {
+                const unsigned size = static_cast<unsigned>(arg), base = depth-size;
+                double value = 0;
+                if (op == geometric_mean) {
+                    value = geometric(size, [&](unsigned j) { return stack[base+j].c[0].re; });
+                    if (!__builtin_isfinite(value)) return cx::invalid;
+                    if (value == 0) {
+                        bool constant_zero = false;
+                        for (unsigned j = base; j < depth; ++j) constant_zero |= stack[j] == 0;
+                        if (!constant_zero) return cx::invalid;
+                        stack[base] = 0.;
+                        depth = base+1;
+                        continue;
+                    }
+                    for (unsigned j = base; j < depth; ++j) stack[j] = taylor::log_value(stack[j]);
+                }
+                Series result;
+                for (unsigned k = 0; k <= n; ++k)
+                    result.c[k] = mean(size, [&](unsigned j) { return stack[base+j].c[k].re; });
+                stack[base] = op == average ? result : taylor::exponential(result,value);
+                depth = base+1;
+                continue;
+            }
+            if (op == minimum || op == maximum) {
+                const unsigned base = depth - static_cast<unsigned>(arg);
+                // Compare expansions on either side of the point. Odd powers
+                // reverse sign on the left. A tangency can keep the same winner.
+                const auto winner = [&](bool left) {
+                    unsigned best = base;
+                    for (unsigned j = base+1; j < depth; ++j) {
+                        for (unsigned k = 0; k <= n; ++k) {
+                            const auto a = stack[j].c[k].re, b = stack[best].c[k].re;
+                            if (a == b) continue;
+                            const bool smaller = (op == minimum) != (left && k % 2);
+                            if (smaller ? a < b : a > b) best = j;
+                            break;
+                        }
+                    }
+                    return best;
+                };
+                const unsigned best = winner(false);
+                if (best != winner(true)) return cx::invalid;
+                stack[base] = stack[best];
+                depth = base+1;
+                continue;
             }
             const Series& b = stack[--depth];
             if (!block(op)) {
@@ -143,14 +209,16 @@ inline auto Program::nth(unsigned begin, unsigned end, Axes axes, unsigned sums,
         }
         return stack[start];
     };
-    Series variable(point);
-    variable.c[1] = 1;
-    const auto result = evaluate(evaluate,begin,end,sums,variable,outer);
+    const auto result = evaluate(evaluate,begin,end,sums,coefficients ? Series{} : variable,outer);
     double factorial = 1;
     for (unsigned k=0; k<=n; ++k) {
         if (!result.c[k].finite()) return cx::invalid;
+        if (coefficients) {
+            if (result.c[k].im != 0) return cx::invalid;
+            coefficients[k] = result.c[k].re;
+        }
         if (k) factorial *= k;
     }
-    return result.c[n]*factorial;
+    return coefficients ? result.c[0] : result.c[n]*factorial;
 }
 } // namespace conum

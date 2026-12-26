@@ -65,8 +65,13 @@ function render(node, unwrap = false) {
   return result;
 }
 
-function content({ token, left, arg, second, separator, binder, body, prime, order, at, open, close, binderAt, partial, sign, signAt }) {
+function content({ token, left, arg, second, separator, args, separators, binder, body, prime, order, at, open, close, binderAt, partial, sign, signAt }) {
   const call = (child, a, b) => fence(child, a, b, open, close);
+  if (args) {
+    const list = row(render(args[0]));
+    args.slice(1).forEach((item, i) => list.append(mark(op(';'), separators[i]), render(item)));
+    return row(mark(upright(token), at, token.length), call(list));
+  }
   switch (token) {
     case 'inf': case 'infinity': {
       const symbol = mark(upright('∞'), at, token.length);
@@ -91,7 +96,7 @@ function content({ token, left, arg, second, separator, binder, body, prime, ord
     case '/': return fraction(render(left, true), render(arg, true));
     case '^': {
       const power = render(arg, true);
-      if (!left.groups && left.arg?.token === undefined && left.token.includes('_')) return identifier(left.token, left.at, power);
+      if (!left.groups && !left.args && left.arg?.token === undefined && left.token.includes('_')) return identifier(left.token, left.at, power);
       const base = render(left);
       const needsGroup = !left.groups && (['sum', 'int', 'diff', 'diffn'].includes(left.token) || /\de/.test(left.token));
       return math('msup', needsGroup ? fence(base) : base, power);
@@ -266,6 +271,7 @@ export function typeset(target, source, result) {
     if (source[a-1] === '{' && source[b-1] === '}') --b;
     el.dataset.start = a;
     el.dataset.end = b;
+    if (source[a] === ',' && el.textContent === ';') el.textContent = ',';
     if (a === b && draft) el.classList.add('placeholder');
   }
   target.replaceChildren(root);

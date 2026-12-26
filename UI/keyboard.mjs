@@ -1,5 +1,5 @@
 import { icon } from 'icons';
-import { trigNames } from 'expression';
+import { isVariadic, trigNames } from 'expression';
 
 // Buttons change the same text selection as the physical keyboard.
 export function setupKeyboard(resolveField, nextRow, addOperation) {
@@ -42,6 +42,9 @@ export function setupKeyboard(resolveField, nextRow, addOperation) {
         a = Math.max(0, a-1);
       }
       insert = '';
+    } else if (isVariadic(key)) {
+      insert = key + '(' + selected + (selected ? '; ' : '') + ')';
+      jump = 1;
     } else if (wrap || ['sin','cos','tan','ln','gamma','√','(','conj','re','im','arg','abs'].includes(key)) {
       const prefix = key === '(' ? '' : key === '√' ? 'sqrt' : key;
       insert = prefix + '(' + selected + ')';
@@ -51,7 +54,7 @@ export function setupKeyboard(resolveField, nextRow, addOperation) {
       return;
     } else if (key === 'x²' || key === 'xⁿ' || key === '!') {
       if (selected) insert = '(' + selected + ')' + insert;
-      else if (/(^|[=+*/^(;-])\s*$/.test(input.value.slice(0,a))) insert = axis + insert;
+      else if (/(^|[=+*/^(;,-])\s*$/.test(input.value.slice(0,a))) insert = axis + insert;
     }
     if (input.value.length + insert.length - b + a > input.maxLength) return;
     input.setRangeText(insert, a, b, 'end');
@@ -119,6 +122,7 @@ export function setupKeyboard(resolveField, nextRow, addOperation) {
   toggle.onclick = () => toggleKeys(keys.hidden);
   function setMode(mode) {
     const complex = mode === 'complex';
+    keys.querySelector('#real-keys').hidden = complex;
     keys.querySelector('#complex-keys').hidden = !complex;
     axis = complex ? 'z' : 'x';
     const labels = { b: complex ? 'i' : 'b', c: complex ? 'f' : mode === '3d' ? 'z' : 'c',

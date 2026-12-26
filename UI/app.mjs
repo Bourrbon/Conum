@@ -695,20 +695,21 @@ function load(next) {
 }
 $('#add').onclick = addRow;
 function addOperation(id) {
+  const approx = id === 'add-approx';
   const integral = id === 'add-integral', sum = id === 'add-sum', higher = id === 'add-higher';
   const active = lastInput?.isConnected ? lastInput : null;
   const row = active && state.rows[[...rows.children].indexOf(active.closest('.row'))];
   const result = row && programs.get(row);
   const selection = active?.value.slice(active.selectionStart, active.selectionEnd);
   const wrap = selection && !selection.includes('=');
-  let body = wrap ? selection : sum ? 'n^2' : state.mode === 'complex' ? 'z^2' : 'x^2';
+  let body = wrap ? selection : sum ? 'n^2' : approx ? 'sin(x)' : state.mode === 'complex' ? 'z^2' : 'x^2';
   if (!sum && !wrap && result?.kind === 'explicit')
     body = result.name ? (state.mode !== '2d' ? result.name : result.name + '(x)') :
       row.source.split('=').at(-1).trim();
-  const prefix = sum ? 'sum(' : integral ? 'int(' : higher ? 'diffn(' : 'diff(';
+  const prefix = sum ? 'sum(' : integral ? 'int(' : approx ? 'approx(' : higher ? 'diffn(' : 'diff(';
   const axis = state.mode === 'complex' ? 'z' : state.mode === '3d' ? result?.signature?.[0] : 'x';
   const suffix = higher ? (axis ? '; '+axis : '')+'; 2)' : ')';
-  const text = prefix + body + (sum ? '; n; 1; 10)' : integral ? '; 0; 1)' : suffix);
+  const text = prefix + body + (sum ? '; n; 1; 10)' : integral ? '; 0; 1)' : approx ? '; -pi; pi)' : suffix);
   let input = wrap || (active && !active.value.trim()) ? active :
     [...rows.querySelectorAll('.rhs input')].find(field => !field.value.trim());
   const start = wrap ? input.selectionStart : 0;

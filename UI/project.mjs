@@ -1,6 +1,6 @@
 import { initialCamera, defaultSettings } from 'plot';
 import { initialOrbit } from 'space';
-import { compile } from 'expression';
+import { approximationSettings, compile } from 'expression';
 
 export const palette = ['#3365f6', '#ee5058', '#00a480', '#9252db', '#ef8b22', '#27354f'];
 export const weights = [1.75, 2.8, 4.5];
@@ -46,7 +46,7 @@ export function parseProject(text) {
   const state = project();
   state.title = value.title.trim();
   state.rows = value.rows.map(({ source, visible, color, width, lineType = 'solid', transparency = 0,
-    phase = true, imaginaryColor = true, slider, integrals }) => {
+    phase = true, imaginaryColor = true, slider, integrals, approximations }) => {
     check(typeof source === 'string' && source.length <= 512 && typeof visible === 'boolean');
     check(typeof color === 'string' && /^#[0-9a-f]{6}$/i.test(color));
     check(weights.includes(width) && lineTypes.includes(lineType));
@@ -66,6 +66,14 @@ export function parseProject(text) {
         // Preserve incomplete edits so undo and reloading also work mid-entry.
         check([intervals, tolerance].every(v => typeof v === 'string' && v.length <= 16));
         return { method, intervals, tolerance };
+      });
+    }
+    if (value.version === 2 && approximations !== undefined) {
+      check(Array.isArray(approximations) && approximations.length <= 64);
+      row.approximations = approximations.map(item => {
+        if (item === null) return null;
+        check(Number.isInteger(item.degree));
+        return approximationSettings(item.method,item);
       });
     }
     if (value.version === 2 && slider !== undefined) {

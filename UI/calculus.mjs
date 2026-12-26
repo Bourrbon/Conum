@@ -1,4 +1,4 @@
-import { defaultIntegral, finiteValue, gaussianRule } from 'expression';
+import { approximationMethods, approximationSettings, defaultApproximation, defaultIntegral, finiteValue, gaussianRule } from 'expression';
 import { icon } from 'icons';
 import { setupPreview } from 'preview';
 
@@ -13,7 +13,63 @@ export function setupCalculus(remember, refresh, kernel, plot) {
   const caches = new WeakMap();
   function options(row) {
     if (!caches.has(row)) caches.set(row, []);
-    return { integrals: row.integrals, cache: caches.get(row) };
+    return { integrals: row.integrals, approximations: row.approximations, cache: caches.get(row) };
+  }
+  function approximationControl(row, index) {
+    const el = document.querySelector('#approximation').content.firstElementChild.cloneNode(true);
+    const field = name => el.querySelector('[name="'+name+'"]');
+    const method = field('method'), degree = field('degree'), center = field('center'), denominator = field('denominator');
+    for (const [id,spec] of Object.entries(approximationMethods)) method.add(new Option(spec.name,id));
+    for (let i=1; i<=8; ++i) denominator.add(new Option(String(i),String(i)));
+    function change(next, edit) {
+      remember(edit);
+      row.approximations ??= [];
+      row.approximations[index] = next;
+      refresh();
+    }
+    const current = () => row.approximations?.[index] ?? defaultApproximation;
+    method.onchange = () => change(approximationSettings(method.value));
+    degree.onchange = () => change({ ...current(), degree: Number(degree.value) });
+    denominator.onchange = () => change({ ...current(), denominator: Number(denominator.value) });
+    center.oninput = () => change({ ...current(), center: center.value }, center);
+    center.onkeydown = event => {
+      if (event.key === 'Enter' || event.key === 'Escape') center.blur();
+    };
+    el.sync = (fit, multiple) => {
+      const settings = current(), spec = approximationMethods[settings.method];
+      const suffix = multiple ? ' №' + (index+1) : '';
+      method.value = settings.method;
+      method.title = spec.name;
+      method.setAttribute('aria-label','Метод аппроксимации'+suffix);
+      if (degree.dataset.method !== settings.method) {
+        degree.dataset.method = settings.method;
+        degree.replaceChildren();
+        for (let i=spec.min; i<=spec.max; ++i) degree.add(new Option(String(i),String(i)));
+        el.querySelector('b').textContent = spec.label;
+      }
+      degree.value = String(settings.degree);
+      const label = settings.method === 'pade' ? 'Степень числителя' :
+        settings.method === 'spline' ? 'Число участков' : settings.method === 'fourier' ? 'Число гармоник' : 'Степень полинома';
+      degree.setAttribute('aria-label',label+suffix);
+      denominator.parentElement.hidden = settings.method !== 'pade';
+      denominator.setAttribute('aria-label','Степень знаменателя'+suffix);
+      denominator.value = String(settings.denominator ?? 4);
+      center.parentElement.hidden = !spec.centered;
+      center.setAttribute('aria-label','Центр разложения'+suffix);
+      if (center.value !== (settings.center ?? '')) center.value = settings.center ?? '';
+      center.placeholder = fit ? String(Number(fit.center.toPrecision(8))) : 'Середина';
+      const info = el.querySelector('small');
+      info.hidden = !fit;
+      info.textContent = !fit ? '' : Number.isFinite(fit.rms) ? 'СКО по 257 узлам ≈ ' + Number(fit.rms.toPrecision(4)) :
+        'СКО не определена. Проверьте разрывы и переполнение.';
+    };
+    return el;
+  }
+  function syncApproximations(row, host, fits = []) {
+    host.hidden = !fits.length;
+    if (host.children.length !== fits.length)
+      host.replaceChildren(...Array.from({ length: fits.length }, (_,i) => approximationControl(row,i)));
+    for (let i = 0; i < fits.length; ++i) host.children[i].sync(fits[i], fits.length > 1);
   }
   function control(row, index) {
     const el = document.querySelector('#integral').content.firstElementChild.cloneNode(true);
@@ -33,11 +89,12 @@ export function setupCalculus(remember, refresh, kernel, plot) {
     return el;
   }
   function sync(row, el, result) {
+    syncApproximations(row, el.querySelector('.approximations'), result.fits);
     const host = el.querySelector('.integrals'), times = el.querySelector('.timings');
     const count = result.timings?.length ?? 0;
     const graph = (result.variableIntegral || result.hasSum) && row.visible;
     host.hidden = !count;
-    el.classList.toggle('calculus', !!count || !!graph || !!result.total);
+    el.classList.toggle('calculus', !!count || !!result.fits || !!graph || !!result.total);
     if (host.children.length !== count) {
       host.replaceChildren(...Array.from({ length: count }, (_, i) => control(row, i)));
     }

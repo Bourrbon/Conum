@@ -16,7 +16,22 @@ export async function createKernel(bytes) {
     selected = code;
     complexProgram = complex;
   }
+  function evaluate(code, x = 0, y = 0, z = 0) {
+    select(code);
+    return wasm.evaluate(x, y, z);
+  }
+  evaluate.approximate = (code, a, b, axis, op, parameter, center) => {
+    select(code);
+    const count = wasm.approximate(a,b,op,parameter,center,axis === 'y');
+    if (wasm.exhausted()) throw Error('Слишком много вычислений для аппроксимации');
+    if (count === -2) throw Error('Не удалось вычислить ряд Тейлора. Проверьте производные в центре разложения или измените центр.');
+    if (count === -3) throw Error('Не удалось построить аппроксимацию Паде. Измените степени числителя и знаменателя или центр.');
+    if (count === -4) throw Error('Переполнение коэффициентов. Уменьшите порядок или измените отрезок.');
+    if (count <= 0) throw Error('Проверьте значения функции на всём отрезке аппроксимации, включая границы');
+    return { coefficients: new Float64Array(wasm.memory.buffer,wasm.fitCoefficients(),count).slice(), rms: wasm.fitRms() };
+  };
   return {
+    evaluate,
     integrationCount: wasm.integrationCount,
     preview(code, { complex = false, imaginary = false, second = false, offset = 0,
       x = 0, y = 0, z = 0 } = {}) {
@@ -29,10 +44,6 @@ export async function createKernel(bytes) {
       return { a,b,origin,direction,count,first,last,shifted,
         curve: data.slice(8,265), coordinates: data.slice(265,522),
         pieces: data.slice(522,522+32*(last-first)) };
-    },
-    evaluate(code, x = 0, y = 0, z = 0) {
-      select(code);
-      return wasm.evaluate(x, y, z);
     },
     evaluateComplex(code, x = 0, y = 0) {
       select(code, true);

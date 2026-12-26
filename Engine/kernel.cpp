@@ -15,6 +15,7 @@ constinit conum::Intercepts::Output hits{};
 constinit conum::Surface surface{};
 constinit conum::cx::Complex result{};
 constinit conum::quadrature::Trace preview{};
+constinit conum::approximation::Fit fit{};
 }
 
 extern "C" {
@@ -39,6 +40,24 @@ double evaluate(double x, double y, double z) noexcept {
     selected.begin_batch();
     return selected(x, y, z);
 }
+
+[[clang::export_name("approximate")]]
+int approximate(double a, double b, unsigned op, unsigned parameter, double center, bool use_y) noexcept {
+    selected.begin_batch();
+    const auto sample = [&](double t) { return use_y ? selected(0,t) : selected(t); };
+    const auto expand = [&](double x, unsigned degree, double* output) {
+        return selected.expand(x,degree,use_y,output);
+    };
+    const auto method = static_cast<conum::approximation::Method>(op);
+    const auto status = fit.compute(sample,expand,a,b,method,parameter,center);
+    return status ? -static_cast<int>(status) : static_cast<int>(conum::approximation::terms(method,parameter));
+}
+
+[[clang::export_name("fitCoefficients")]]
+auto fit_coefficients() noexcept -> const double* { return fit.coefficients; }
+
+[[clang::export_name("fitRms")]]
+double fit_rms() noexcept { return fit.rms; }
 
 [[clang::export_name("evaluateComplex")]]
 auto evaluate_complex(double x, double y) noexcept -> const conum::cx::Complex* {
