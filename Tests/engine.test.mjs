@@ -176,6 +176,113 @@ test('arithmetic and geometric means of named functions, numbers and surfaces', 
   near(value('diffn(geom_mean(x,2);x;2;2)'),-.125);
 });
 
+test('named vectors compile to the same pointwise operations as explicit arguments', () => {
+  for (const op of ['min','max','avg','geom_mean']) {
+    const [curve, direct, vector, point] = solve('y='+op+'(v_1)', 'y='+op+'(f_1, f_2)',
+      'v_1 = {f_1, f_2}', op+'(v_1(3))', 'f_1=x^2', 'f_2(x)=x+1');
+    assert.equal(vector.kind,'vector');
+    assert.equal(vector.size,2);
+    assert.equal(vector.code,undefined);
+    assert.deepEqual(curve.code,direct.code);
+    near(point.value,kernel.evaluate(direct.code,3));
+    assert.ok(kernel.sample(curve.code,view).length);
+  }
+  const [mean, derivative, integral] = solve('g=avg(v, 0)', 'diff(g;x;2)', 'int(avg(v);0;1)',
+    'v={x^2, f}', 'f=a*x', 'a=4');
+  near(kernel.evaluate(mean.code,2),4);
+  near(derivative.value,8/3);
+  near(integral.value,7/6);
+});
+
+test('vectors preserve nesting, repeated terms, separators and both surface axes', () => {
+  const [surface,dy,at] = spatial('z=max(v_1)', 'z=diff(avg(v_1);y)', 'avg(v_1(2;3))',
+    'v_1={z_1, z_2}', 'z_1=x^2', 'z_2=y^2');
+  near(kernel.evaluate(surface.code,2,3),9);
+  near(kernel.evaluate(dy.code,2,3),3);
+  near(at.value,6.5);
+  assert.ok(kernel.surface(surface.code,4).indices.length);
+  const [mixed] = solve('avg(v_2,v_1,0)', 'v_2={v_1, max(1,2)}', 'v_1={1,5; 3,5}');
+  near(mixed.value,2);
+  near(value('avg({1,3}, {5,7}, 9)'),5);
+  near(value('sum(max({n, 2});n;1;3)'),7);
+  near(value('int(avg({x, 2}), 0, 1)'),1.25);
+  const offsets = [], text = normalize('v_{1}={f₁, f_2,',offsets);
+  const draft = draftFormula(text,offsets,new Map());
+  assert.equal(draft.text,'v_1={f_1; f_2;□}');
+  assert.equal(draft.formula[2].args.length,3);
+});
+
+test('vectors require valid definitions and a reduction in scalar contexts', () => {
+  for (const bad of ['v={}', 'v={x,}', 'v={,x}', 'v={x,2)', 'v={x,2', 'y={x,1}', 'min({x})'])
+    assert.equal(solve(bad)[0].kind,'error',bad);
+  for (const bad of ['sin(v)', 'v+1', 'max(v^2,0)', 'approx(v;0;1)', 'v'])
+    assert.match(solve(bad,'v={x,1}')[0].error,/вектор/);
+  assert.match(solve('v={w,x}', 'w={v,1}')[0].error,/Циклическая/);
+  assert.match(solve('v={x,1}', 'v=2')[0].error,/несколько раз/);
+  assert.deepEqual(solve('max(v)', 'v={x,a}')[0].missing,['a']);
+  assert.match(complex('v={z,1}')[0].error,/только в 2D/);
+  const large = ['v_0={1,2}', ...Array.from({length:8},(_,i) => 'v_'+(i+1)+'={v_'+i+',v_'+i+'}')];
+  assert.match(solve(...large).at(-1).error,/слишком длинное/);
+});
+
+test('linear algebra supports named arrays, sliders, scalar graphs and vector reductions', () => {
+  const [u,v,w,dot,length,dir,scaled,curve,average] = solve('u={a,4}', 'v=[1,-1]',
+    'w=2u-v', 'dot(u,v)', 'norm(u)', 'unit(u)', 'u/2', 'y=x*norm(u)', 'avg(w)', 'a=3');
+  assert.deepEqual(u.data,[3,4]);
+  assert.deepEqual(v.data,[1,-1]);
+  assert.deepEqual(w.data,[5,9]);
+  assert.equal(dot.value,-1);
+  assert.equal(length.value,5);
+  assert.deepEqual(dir.data,[.6,.8]);
+  assert.deepEqual(scaled.data,[1.5,2]);
+  assert.equal(kernel.evaluate(curve.code,2),10);
+  assert.equal(average.value,7);
+  assert.equal(solve('u*v','u={3,4}','v={1,-1}')[0].value,-1);
+  assert.equal(solve('|{3,4}|')[0].value,5);
+  assert.deepEqual(solve('cross({1,0,0},{0,1,0})')[0].data,[0,0,1]);
+  assert.deepEqual(solve('v={2,5; 3,5}')[0].data,[2.5,3.5]);
+  assert.equal(value('dot({1,2},{3,4})'),11);
+});
+
+test('matrix arithmetic, inverse, determinant, rank, transpose and linear systems', () => {
+  const [rotated,row,det,inv,power,trace,identity,answer,rank,trans,rect,product] = solve(
+    'A*v','v*A','det(A)','inv(A)','A^(-2)','trace(A)','A*inv(A)','solve(A,v)',
+    'rank(B)','transpose(B)','B*{1,1,1}','B*transpose(B)',
+    'v={3,2}', 'A={{0,-1},{1,0}}','B=[[1,2,3],[2,4,6]]');
+  assert.deepEqual(rotated.data,[-2,3]);
+  assert.deepEqual(row.data,[2,-3]);
+  assert.equal(det.value,1);
+  assert.equal(inv.kind,'matrix');
+  assert.equal(inv.data[0][1],1);
+  assert.deepEqual(power.data,[[-1,0],[0,-1]]);
+  assert.equal(trace.value,0);
+  assert.deepEqual(identity.data,[[1,0],[0,1]]);
+  assert.deepEqual(answer.data,[2,-3]);
+  assert.equal(rank.value,1);
+  assert.deepEqual(trans.data,[[1,2],[2,4],[3,6]]);
+  assert.deepEqual(rect.data,[6,12]);
+  assert.deepEqual(product.data,[[14,28],[28,56]]);
+  const [v,square,area] = spatial('solve(A,A*b)','2*A-A+A^0','det(A)',
+    'A={{1,2,0},{2,1,1},{0,3,2}}','b={1,2,3}');
+  v.data.forEach((x,i) => near(x,i+1));
+  assert.deepEqual(square.data,[[2,2,0],[2,2,1],[0,3,3]]);
+  near(area.value,-9);
+});
+
+test('linear algebra rejects inconsistent shapes and singular or undefined operations', () => {
+  for (const bad of ['{{1,2},{3}}', 'det({1,2})', 'det({{1,2}})', 'inv(A)', 'solve(A,v)',
+    'cross(v,v)','dot(v,{1})','unit({0,0})','v+2','v/0','v+{1}', 'A*v+1','A^0.5',
+    'A*{1,2,3}','A+v','sin(A)','solve(A)','rank(2)','norm()','trace(A,A)']) {
+    const [r] = solve(bad,'A={{1,2},{2,4}}','v={1,2}');
+    assert.equal(r.kind,'error',bad);
+    assert.doesNotMatch(r.error,/undefined|not a function|Cannot/);
+  }
+  assert.equal(solve('det({{1,2},{2,4}})')[0].value,0);
+  assert.match(solve('inv({{1,2,3},{4,5,6},{7,8,9}})')[0].error,/вырождена/);
+  assert.equal(solve('det({{1e-20,0},{0,1}})')[0].value,1e-20);
+  assert.match(complex('det({{1,2},{3,4}})')[0].error,/только в 2D/);
+});
+
 test('means handle extreme scales, domain errors and malformed calls', () => {
   assert.equal(value('avg(1e20,1,-1e20)'),1/3);
   assert.equal(value('avg(1e308,1e308,1e308)'),1e308);

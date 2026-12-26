@@ -13,6 +13,7 @@ if (process.argv.includes('--wasm')) {
 }
 
 const modules = {
+  linear: 'Numerical Methods/linear.mjs',
   expression: 'Numerical Methods/expression.mjs',
   wasm: 'Engine/wasm.mjs',
   renderer: 'Engine/renderer.mjs',
@@ -30,12 +31,16 @@ const modules = {
   calculus: 'UI/calculus.mjs',
   preview: 'UI/preview.mjs',
   plot: 'UI/plot.mjs',
+  arrows: 'UI/arrows.mjs',
   space: 'UI/space.mjs',
 };
 const base64 = path => readFileSync(path).toString('base64');
 const imports = {};
-for (const [name, path] of Object.entries(modules))
-  imports[name] = 'data:text/javascript;base64,' + base64(path);
+for (const [name, path] of Object.entries(modules)) {
+  // Data URLs have no relative base. Resolve sibling modules via the import map.
+  const source = readFileSync(path,'utf8').replace(/from '\.\/(\w+)\.mjs'/g, "from '$1'");
+  imports[name] = 'data:text/javascript;base64,' + Buffer.from(source).toString('base64');
+}
 
 const html = readFileSync('UI/page.html', 'utf8')
   .replaceAll('LOGO_URL', 'data:image/svg+xml;base64,' + base64('UI/logo.svg'))

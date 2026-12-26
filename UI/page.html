@@ -73,6 +73,8 @@
             <button data-key="avg" title="Среднее арифметическое">avg</button>
             <button data-key="geom_mean" title="Среднее геометрическое">geom_mean</button>
             <button id="add-approx" title="Аппроксимация функции на отрезке" aria-label="Добавить аппроксимацию">≈</button>
+            <button data-key="{}" title="Вектор" aria-label="Вектор">{ }</button>
+            <button id="toggle-linear" title="Линейная алгебра" aria-label="Линейная алгебра" aria-controls="linear-keys">[A]</button>
             <button data-key=";" title="Разделитель аргументов">;</button>
           </div>
           <div id="complex-keys" hidden>
@@ -207,6 +209,7 @@
     <button id="new"><i data-icon="plus"></i>Новый график</button>
     <button id="open"><i data-icon="folder"></i>Открыть из файла</button>
     <button id="parameters"><i data-icon="settings"></i>Пример со слайдерами</button>
+    <button id="rotation-demo"><i data-icon="vector"></i>Поворот вектора</button>
     <button id="waves"><i data-icon="wave"></i>Волны в 3D</button>
     <button id="complex-demo"><i data-icon="wave"></i>Нули и полюса в ℂ</button>
     <button id="re-im-demo"><i data-icon="wave"></i>Квадрат z² · Re–Im</button>
@@ -239,6 +242,7 @@
   </div>
   <div id="style-menu" class="popover" hidden>
     <h2>Цвет линии</h2>
+    <label id="arrow-style" hidden><span>Показывать стрелку</span><input type="checkbox" id="arrow-visible"></label>
     <label id="phase-style" hidden><span>Цвет по аргументу</span><input type="checkbox" id="phase" checked></label>
     <div class="swatches">
       <div id="palette"></div>
@@ -271,6 +275,12 @@
       <p>В режиме <b>3D ℂ</b> по умолчанию выбран <b>Re–Im</b>. Попробуйте <code>f(z) = z^2</code>. Высота поверхности равна Re f(z), а цвет показывает Im f(z). Слева внизу расположена цветовая шкала. В меню названия есть пример «Квадрат z² · Re–Im». Кнопка <b>|f| · arg</b> переключает график на модуль и аргумент.</p>
       <p>Вводите по одному выражению в строке. <kbd>Enter</kbd> добавляет строку. Можно вставить несколько строк сразу.</p>
       <p>В <b>2D</b> и <b>3D</b> функции <code>max</code> и <code>min</code> выбирают наибольшее и наименьшее значение в каждой точке. Задайте <code>f_1 = sin(x)</code> и <code>f_2 = cos(x)</code>, затем введите <code>y = max(f_1, f_2, 0)</code>. В 3D попробуйте <code>z = min(x, y, 1)</code>. Если используете десятичные запятые, разделяйте аргументы точкой с запятой, например <code>max(x; 0,5)</code>.</p>
+      <p>Объедините функции в вектор <code>v_1 = {f_1, f_2}</code>. Тогда <code>max(v_1)</code> выбирает большее значение в каждой точке, а <code>avg(v_1, 0)</code> вычисляет среднее трёх значений. Векторы также принимают <code>min</code> и <code>geom_mean</code>. Клавиша <b>{ }</b> заключает выделение в фигурные скобки.</p>
+      <h3>Линейная алгебра</h3>
+      <p>Введите в отдельных строках <code>v = {3, 2}</code>, <code>A = {{0, -1}, {1, 0}}</code> и <code>w = A*v</code>. Получится поворот на 90° против часовой стрелки. Стрелка w укажет на (−2, 3). Клавиша <b>[A]</b> открывает шаблоны матриц и операции.</p>
+      <p>В каждой точке p поле показывает вектор A·p. Длины стрелок одного поля масштабируются одинаково. Нажмите <b>…</b> в строке, чтобы скрыть поле или стрелку и изменить оформление. Для 2D нужны две координаты или матрица 2×2, для 3D — три координаты или матрица 3×3. Используйте линейные оси без среза.</p>
+      <p>Для числовых векторов доступны <code>u+v</code>, <code>2*v</code>, <code>v/2</code>, скалярное произведение <code>dot(u,v)</code> или <code>u*v</code>, длина <code>norm(v)</code>, единичный вектор <code>unit(v)</code> и векторное произведение <code>cross(u,v)</code> в трёх измерениях.</p>
+      <p>Для матриц доступны сложение, вычитание, произведение <code>A*B</code>, целые степени, <code>transpose(A)</code>, ранг <code>rank(A)</code>, след <code>trace(A)</code>, определитель <code>det(A)</code> и обратная матрица <code>inv(A)</code>. Для решения A·x = b введите <code>solve(A,b)</code>. Можно использовать параметры со слайдерами.</p>
       <p>Раскройте <b>Клавиатуру</b> под списком выражений. В верхнем ряду находятся <b>∫</b>, <b>Σ</b>, <b>d/dx</b>, <b>Γ</b>, <b>!</b> и <b>∞</b>. В комплексном режиме производная обозначена <b>d/dz</b>.</p>
       <p>Нажмите <b>Тригонометрия</b>, чтобы выбрать функцию. Если выделить часть формулы, она станет аргументом. В каждой строке показаны четыре варианта, например <code>sin</code>, <code>asin</code>, <code>sinh</code> и <code>asinh</code>. Углы задаются в радианах. Для действительных аргументов <code>acot</code> принимает значения от 0 до π без концов.</p>
       <p>Можно вводить <code>arcsin(x)</code>, <code>arccos(x)</code>, <code>arctg(x)</code>, <code>arcctg(x)</code>, а также <code>sh(x)</code>, <code>ch(x)</code>, <code>th(x)</code> и <code>cth(x)</code>. Попробуйте <code>diff(asinh(x))</code> или <code>f(z) = tanh(z)</code> в 3D ℂ.</p>

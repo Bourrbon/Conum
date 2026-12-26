@@ -1,3 +1,5 @@
+import { linearCalls, linearOperation, matrix } from './linear.mjs';
+
 // Stack instructions shared with Engine/program.hpp. Each occupies two f64 slots.
 const binary = { '+': 2, '-': 3, '*': 4, '/': 5, '^': 6 };
 const gamma = 43, logGamma = 44;
@@ -24,7 +26,7 @@ const shortNames = { sh:'sinh', ch:'cosh', th:'tanh', cth:'coth',
 for (const [alias, name] of Object.entries(shortNames)) functions[alias] = functions[name];
 const variadic = { min: 52, max: 53, avg: 54, geom_mean: 55 };
 export const isVariadic = token => Object.hasOwn(variadic, token);
-export const isBuiltin = token => Object.hasOwn(complexFunctions, token) || isVariadic(token) || token === 'approx';
+export const isBuiltin = token => Object.hasOwn(complexFunctions, token) || isVariadic(token) || linearCalls.includes(token) || token === 'approx';
 const polynomial = 56;
 export const approximationMethods = {
   leastSquares: { op: polynomial, name: 'Полином · МНК', label: 'Степень', degree: 3, min: 0, max: 16 },
@@ -54,7 +56,7 @@ export function approximationSettings(method, settings = {}) {
   return result;
 }
 export const defaultApproximation = approximationSettings('leastSquares');
-const callNames = '(?:int|diffn?|sum|approx|d/d[xyz]|' + Object.keys(variadic).join('|') + ')';
+const callNames = '(?:int|diffn?|sum|approx|d/d[xyz]|' + [...Object.keys(variadic), ...linearCalls].join('|') + ')';
 const beforeParen = new RegExp(callNames + '\\s*$');
 const constants = { pi: Math.PI, e: Math.E };
 const precedence = { '+': 1, '-': 1, '*': 2, '/': 2, '^': 4 };
@@ -85,10 +87,11 @@ function separators(text) {
   if (!text.includes(',')) return text;
   const chars = text.split(''), stack = [];
   for (let i = 0; i < chars.length; ++i) {
+    if (chars[i] === '{') stack.push([]);
     if (chars[i] === '(') stack.push(beforeParen.test(text.slice(0, i)) ? [] : null);
     if (chars[i] === ';' && stack.length) stack[stack.length - 1] = null;
     if (chars[i] === ',') stack.at(-1)?.push(i);
-    if (chars[i] === ')') for (const j of stack.pop() ?? []) chars[j] = ';';
+    if (chars[i] === ')' || chars[i] === '}') for (const j of stack.pop() ?? []) chars[j] = ';';
   }
   // Keep comma separators in unfinished calls for the live formula editor.
   for (const pending of stack) for (const j of pending ?? []) chars[j] = ';';
@@ -102,7 +105,7 @@ const aliases = { '−':'-', '–':'-', '—':'-', '·':'*', '⋅':'*', '×':'*'
 // For the editor, map boundaries in normalized tokens back to UTF-16 offsets
 // in the original input. For example π is one keystroke but two parser letters.
 export function normalize(source, offsets) {
-  const raw = source.trim().toLowerCase();
+  const raw = source.trim().toLowerCase().replaceAll('[','{').replaceAll(']','}');
   const start = source.length - source.trimStart().length;
   let prev = 0;
   const text = raw.replace(/[−–—·⋅×÷²³π∞√ху∫∑σγₙ′’″‴]|\*\*|arctg|ctg|tg|integral(?=\s*\()|d\s*\/\s*d[xyz](?=\s*\()|<=|_\{(?:\d+|[a-z]\d*)\}|[₀-₉]+/g,
@@ -155,7 +158,7 @@ function tokenize(source, positions, offset = 0, draft = false, complex = false)
     if (numeric(part)) {
       if (!Number.isFinite(+part) || numeric(tokens.at(-1)))
         throw Error('Проверьте запись числа');
-    } else if (!"+-*/^();'|!".includes(part) && !/^[a-z]/.test(part) && !(draft && part === '□')) {
+    } else if (!"+-*/^(){};'|!".includes(part) && !/^[a-z]/.test(part) && !(draft && part === '□')) {
       throw Error('Лишний символ «' + part + '»');
     }
     tokens.push(part);
@@ -182,6 +185,7 @@ function parseRow(text, functionNames, spatial = false, draft = false) {
   if (sides.length > 2) throw Error('В строке допустим один знак равенства');
   if (sides.some(s => !s)) throw Error('Введите выражение с каждой стороны знака равенства');
   const dependencies = new Set();
+  let algebra = false;
   let axes = new Set();
   // The right side determines the row kind and is parsed first. Reserve
   // control indices for any integrals to the left of the equals sign.
@@ -204,8 +208,8 @@ function parseRow(text, functionNames, spatial = false, draft = false) {
       const result = [];
       let depth = 0;
       for (let i = index; i < tokens.length; ++i) {
-        if (tokens[i] === '(') ++depth;
-        if (tokens[i] === ')' && --depth < 0) break;
+        if (tokens[i] === '(' || tokens[i] === '{') ++depth;
+        if ((tokens[i] === ')' || tokens[i] === '}') && --depth < 0) break;
         if (!depth && tokens[i] === ';') result.push(i);
       }
       return result;
@@ -318,16 +322,20 @@ function parseRow(text, functionNames, spatial = false, draft = false) {
       return { op: sum, binder, binderAt: positions[end + 1], body, left, arg };
     }
     function argumentList(token) {
-      if (complex) throw Error(token + ' доступна только в 2D и обычном 3D');
-      index++;
+      const vector = token === '{';
+      if (vector || linearCalls.includes(token)) algebra = true;
+      if (complex) throw Error((vector ? 'Векторы доступны' : token + ' доступна') + ' только в 2D и обычном 3D');
+      if (!vector) index++;
       const args = [], separators = [];
       const fitting = token === 'approx', outer = axes;
       const approximation = fitting ? approximationCount++ : undefined;
       let axis;
       if (fitting) axes = new Set();
       while (true) {
-        if (!tokens[index] || [';', ')'].includes(tokens[index]))
+        if (!tokens[index] || [';', ')', '}'].includes(tokens[index])) {
+          if (vector) throw Error('Укажите элемент вектора, например {f_1, f_2}');
           throw Error('Укажите аргумент ' + token + ', например ' + token + (fitting ? '(x; -1; 1)' : '(x, 0)'));
+        }
         args.push(expression());
         if (fitting && args.length === 1) {
           if (axes.size > 1 || axes.has('z') || (!spatial && axes.has('y')))
@@ -339,6 +347,10 @@ function parseRow(text, functionNames, spatial = false, draft = false) {
         if (tokens[index] !== ';') break;
         separators.push(positions[index++]);
       }
+      if (vector) {
+        if (tokens[index++] !== '}') throw Error('Не хватает закрывающей скобки }');
+        return { args, separators, close: positions[index-1] };
+      }
       if (tokens[index++] !== ')') throw Error('Не хватает закрывающей скобки');
       if (fitting) {
         if (!draft && args.length !== 3) throw Error('Пример аппроксимации — approx(sin(x); -pi; pi)');
@@ -346,8 +358,7 @@ function parseRow(text, functionNames, spatial = false, draft = false) {
         axes = outer;
         return { op: polynomial, args, separators, approximation, axis };
       }
-      if (!draft && args.length < 2) throw Error('Для ' + token + ' нужны хотя бы два аргумента');
-      return { op: variadic[token], args, separators };
+      return { op: variadic[token], args, separators, linear: linearCalls.includes(token) };
     }
     function expression(min = 0) {
       const first = index, at = positions[index], token = tokens[index++];
@@ -375,7 +386,7 @@ function parseRow(text, functionNames, spatial = false, draft = false) {
         node = token === '-' ? { op: 7, arg } : { positive: true, arg };
       } else if (token === 'int' || token === 'diff' || token === 'diffn' || token.startsWith('d/d')) {
         node = calculus(token);
-      } else if (isVariadic(token) || token === 'approx') {
+      } else if (isVariadic(token) || linearCalls.includes(token) || token === 'approx' || token === '{') {
         node = argumentList(token);
       } else if (Object.hasOwn(builtins, token)) {
         if (tokens[index] === undefined) throw Error('Нужен аргумент ' + token + (complex ? '(z)' : '(x)'));
@@ -417,7 +428,7 @@ function parseRow(text, functionNames, spatial = false, draft = false) {
       // Implicit coordinates have no source tokens.
       node.token ??= token;
       node.at ??= at;
-      if (token !== '(' && token !== '-' && token !== '+' &&
+      if (token !== '(' && token !== '{' && token !== '-' && token !== '+' &&
           (token === '|' || tokens[first + 1] === '(' || node.prime) &&
           (node.body || node.args || node.arg?.token !== undefined)) {
         node.open = positions[first + (node.prime ? 1 + node.prime.length : token === '|' ? 0 : 1)];
@@ -428,7 +439,7 @@ function parseRow(text, functionNames, spatial = false, draft = false) {
         node = { op: gamma, token: '!', at: positions[index++], arg: node };
         if (tokens[index] === '!') throw Error('Двойной факториал не поддерживается');
       }
-      while (index < tokens.length && tokens[index] !== ')' && tokens[index] !== ';') {
+      while (index < tokens.length && ![')', '}', ';'].includes(tokens[index])) {
         if (bars && tokens[index] === '|') break;
         const explicit = Object.hasOwn(binary, tokens[index]);
         const op = explicit ? tokens[index] : '*';
@@ -451,12 +462,20 @@ function parseRow(text, functionNames, spatial = false, draft = false) {
       throw Error('Укажите интервал в виде a ≤ x ≤ b');
     const left = parse(limits[0]), arg = parse(limits[2], text.lastIndexOf(limits[2]));
     if (axes.size) throw Error('Границы интервала должны быть числами');
-    return { kind: 'interval', dependencies, integralCount, root: { left, arg },
+    return { kind: 'interval', dependencies, integralCount, algebra, root: { left, arg },
       formula: [left, '≤', { token: 'x', at: text.indexOf('x', text.indexOf('≤')) }, '≤', arg] };
   }
   const rhs = sides.at(-1);
   const root = parse(rhs, text.length - rhs.length);
-  const base = { dependencies, root, integralCount, approximationCount, formula: [root] };
+  const base = { dependencies, root, integralCount, approximationCount, algebra, formula: [root] };
+  if (root.token === '{') {
+    const name = sides.length === 2 ? sides[0] : undefined;
+    if (name && !parameter(name)) throw Error('Задайте вектор в виде v_1 = {f_1, f_2}');
+    if (axes.has(spatial ? 'z' : 'y')) throw Error('Для элементов вектора используйте ' + (spatial ? 'x и y' : 'x'));
+    if (name) base.formula.unshift({ token: name, at: 0 }, '=');
+    const signature = ['x', 'y'].filter(axis => axes.has(axis)).join('');
+    return { ...base, kind: 'vector', name, signature };
+  }
   if (sides.length === 1) {
     if (complex) return { ...base, kind: axes.size ? 'explicit' : 'value' };
     const kind = spatial && axes.size ? (axes.has('z') ? 'implicit' : 'explicit') :
@@ -494,6 +513,7 @@ function parseRow(text, functionNames, spatial = false, draft = false) {
   integralCount = 0;
   approximationCount = 0;
   const left = parse(lhs);
+  base.algebra = algebra;
   base.formula[0] = left;
   integralCount = base.integralCount;
   if (!axes.size) throw Error(spatial ? 'Для уравнения нужна координата x, y или z' : 'Для уравнения нужна переменная x или y');
@@ -516,13 +536,14 @@ function parseRow(text, functionNames, spatial = false, draft = false) {
 export function draftFormula(text, offsets, names, spatial) {
   let draft = '', previous = '';
   const map = [], stack = [];
+  const expectsOperand = () => previous && '({;=+-*/^'.includes(previous);
   function insert(value, at) {
     draft += value;
     for (let j = 0; j < value.length; j++) map.push(offsets[at]);
   }
   function finish(at) {
     if (previous === '_') insert('□', at);
-    else if (previous && '(;=+-*/^'.includes(previous)) insert('□', at);
+    else if (expectsOperand()) insert('□', at);
     const call = stack.pop();
     if (call) {
       const defaults = call.name === 'sum' ? ['□','□','□'] : ['int','approx'].includes(call.name) ? ['□','□'] : [];
@@ -532,12 +553,13 @@ export function draftFormula(text, offsets, names, spatial) {
   }
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
-    if ('*/^'.includes(c) && '(;=+-*/^'.includes(previous)) insert('□', i);
+    if ('*/^'.includes(c) && expectsOperand()) insert('□', i);
     if (previous === '_' && !/[a-z\d)]/.test(c)) insert('□', i);
     if (c === '(') stack.push({ name: draft.match(/(sum|int|approx)\s*$/)?.[1], count: 0 });
-    if (c === ')') finish(i);
+    if (c === '{') stack.push({ vector: true, count: 0 });
+    if (c === ')' || c === '}') finish(i);
     if (c === ';' && stack.length) {
-      if ('(;=+-*/^'.includes(previous)) insert('□', i);
+      if (expectsOperand()) insert('□', i);
       stack.at(-1).count++;
     }
     if (c.trim()) previous = c;
@@ -547,8 +569,9 @@ export function draftFormula(text, offsets, names, spatial) {
   const builtins = spatial === 'complex' ? complexFunctions : functions;
   if (Object.keys(builtins).some(name => pending.endsWith(name))) insert('(□)', text.length);
   while (stack.length) {
+    const close = stack.at(-1).vector ? '}' : ')';
     finish(text.length);
-    insert(')', text.length);
+    insert(close, text.length);
   }
   finish(text.length);
   map.push(offsets[text.length]);
@@ -664,7 +687,7 @@ function checkGammaInterval(body, args, split, node, bindings, evaluate) {
 
 // Substitute scalar values and inline named functions once, outside the
 // sampling loop. Bound expanded programs even for nested function calls.
-function encode(root, bindings, options = {}, evaluate, timings, parameter) {
+function encode(root, bindings, options = {}, evaluate, timings, { parameter, vector } = {}) {
   const { integrals = [], cache = [], approximations = [], fits = [] } = options;
   const locals = parameter ? [parameter] : [], scopes = [];
   function emit(code, op, value = 0) {
@@ -711,7 +734,40 @@ function encode(root, bindings, options = {}, evaluate, timings, parameter) {
     }
     return false;
   }
+  function inlineCall(node, code, signature, source) {
+    const args = {};
+    for (const axis of signature) {
+      const part = [];
+      visit(axis === 'y' && node.second ? node.second : node.arg, part);
+      args[coordinates[axis]] = part;
+    }
+    inline(code, source, args);
+  }
+  // A vector stores consecutive scalar programs. Splice them into the
+  // argument list before emitting the reduction, preserving order and repeats.
+  function argumentsInto(args, code) {
+    let count = 0;
+    for (const arg of args) {
+      const binding = arg.name && bindings.get(arg.name);
+      if (arg.data) {
+        if (matrix(arg.data)) throw Error('Укажите вектор вместо матрицы');
+        for (const value of arg.data) emit(code,0,value);
+        count += arg.data.length;
+      } else if (arg.token === '{') count += argumentsInto(arg.args, code);
+      else if (binding?.kind === 'vector') {
+        inlineCall(arg, code, binding.signature, binding.elements);
+        count += binding.size;
+      } else {
+        visit(arg, code);
+        count++;
+      }
+    }
+    return count;
+  }
   function visit(node, code) {
+    if (node.data || node.linear) throw Error('Здесь требуется число или скалярная функция');
+    if (node.token === '{' || (node.name && bindings.get(node.name)?.kind === 'vector'))
+      throw Error('Передайте вектор в max, min, avg или geom_mean');
     if (node.positive) return visit(node.arg, code);
     if (node.symbol) {
       const at = scopes.lastIndexOf(node.symbol);
@@ -751,8 +807,9 @@ function encode(root, bindings, options = {}, evaluate, timings, parameter) {
       return emit(code, op, parameter);
     }
     if (node.args) {
-      for (const arg of node.args) visit(arg, code);
-      return emit(code, node.op, node.args.length);
+      const count = argumentsInto(node.args, code);
+      if (count < 2) throw Error('Для ' + node.token + ' нужны хотя бы два аргумента');
+      return emit(code, node.op, count);
     }
     if (node.op === sum) {
       const limits = [node.left, node.arg].map(limit => {
@@ -854,13 +911,7 @@ function encode(root, bindings, options = {}, evaluate, timings, parameter) {
         return inline(code, binding.template, null, locals.length - 1 - at);
       }
       if (!node.arg) return constant(code, binding.value);
-      const args = {};
-      for (const axis of binding.signature) {
-        const part = [];
-        visit(axis === 'y' && node.second ? node.second : node.arg, part);
-        args[coordinates[axis]] = part;
-      }
-      return inline(code, binding.code, args);
+      return inlineCall(node, code, binding.signature, binding.code);
     }
     if (node.op.reciprocalOf || node.op.atReciprocal) {
       emit(code, 0, 1);
@@ -891,14 +942,78 @@ function encode(root, bindings, options = {}, evaluate, timings, parameter) {
     emit(code, node.op, node.value);
   }
   const code = [];
+  if (vector) {
+    const size = argumentsInto(root.args, code);
+    return { elements: new Float64Array(code), size };
+  }
   visit(root, code);
   return new Float64Array(code);
+}
+
+// Fold numeric arrays, keeping the original tree intact for MathML. Scalars
+// and coordinate-dependent lists continue through the ordinary Wasm compiler.
+function foldArrays(root, bindings, options, evaluate, timings) {
+  function number(node) {
+    if (node.data) return node.data;
+    if (node.op === 0) return node.value;
+    const code = encode(node, bindings, options, evaluate, timings);
+    if (dynamic(code)) return undefined;
+    if (!evaluate) {
+      if (code.length === 4 && !code[0] && code[2] === 7) return -code[1];
+      return undefined;
+    }
+    const value = evaluate(code);
+    if (!Number.isFinite(value)) throw Error('Элемент не определён в действительных числах');
+    return value;
+  }
+  function operation(op,args) {
+    const values = args.map(number);
+    if (values.includes(undefined)) throw Error('Для этой операции нужны числа или параметры без свободных координат');
+    return linearOperation(op,...values);
+  }
+  function fold(original) {
+    const data = original.name && bindings.get(original.name)?.data;
+    if (data) return { data };
+    const node = { ...original };
+    for (const key of ['left','arg','second','body','order']) if (node[key]) node[key] = fold(node[key]);
+    if (node.args) node.args = node.args.map(fold);
+    if (node.linear) return operation(node.token,node.args);
+    if (node.token === '{') {
+      const nested = original.args.every(item => item.token === '{');
+      if (nested) {
+        if (node.args.some(item => !item.data || matrix(item.data))) throw Error('Для матрицы нужны строки из чисел или параметров');
+        const rows = node.args.map(item => item.data);
+        if (rows.some(row => row.length !== rows[0].length)) throw Error('В строках матрицы должно быть одинаковое число элементов');
+        if (rows.length*rows[0].length > 4096) throw Error('Матрица слишком велика');
+        return { data: rows };
+      }
+      if (node.args.some(item => item.data && matrix(item.data))) throw Error('Матрица не может быть элементом вектора');
+      if (node.args.some(item => item.token === '{' || (item.name && bindings.get(item.name)?.kind === 'vector'))) return node;
+      const values = node.args.map(number);
+      if (!values.includes(undefined)) {
+        const data = values.flat();
+        if (data.length > 256) throw Error('Выражение слишком длинное');
+        return { data };
+      }
+    }
+    if (node.left && (node.left.data || node.arg?.data) && (node.token === '' || Object.hasOwn(binary,node.token)))
+      return operation(node.token || '*',[node.left,node.arg]);
+    if (node.arg?.data && !node.left) {
+      if (node.positive) return node.arg;
+      if (node.op === 7) return linearOperation('*',-1,node.arg.data);
+      if (node.op === functions.abs) return linearOperation('norm',node.arg.data);
+    }
+    return node;
+  }
+  return fold(root);
 }
 
 export function compile(source, integrals = [], evaluate) {
   const row = parseRow(normalize(source), new Map());
   if (row.kind === 'interval') throw Error('Интервал задаётся отдельной строкой графика');
-  return encode(row.root, new Map(), { integrals }, evaluate, evaluate ? [] : undefined);
+  const bindings = new Map(), options = { integrals }, timings = evaluate ? [] : undefined;
+  const root = row.algebra ? foldArrays(row.root,bindings,options,evaluate,timings) : row.root;
+  return encode(root, bindings, options, evaluate, timings);
 }
 
 // Resolve the entire list independent of row order. No user text is ever
@@ -936,7 +1051,7 @@ export function solveRows(sources, evaluate, options = [], spatial = false) {
   for (let pass = 0; pass <= texts.length; ++pass) {
     rows = texts.map(readRow);
     const next = new Map(declared);
-    for (const row of rows) if (row.signature) next.set(row.name, row.signature);
+    for (const row of rows) if (row.signature && row.name) next.set(row.name, row.signature);
     if (next.size === functionNames.size && [...next].every(([key, sig]) => functionNames.get(key) === sig)) break;
     functionNames = next;
   }
@@ -957,7 +1072,8 @@ export function solveRows(sources, evaluate, options = [], spatial = false) {
     const fits = Array(row.approximationCount ?? 0);
     if (fits.length) row.options = { ...row.options, fits };
     try {
-      const { name, kind, literal, dependencies, root } = row;
+      const { name, kind, literal, dependencies } = row;
+      let root = row.root;
       if (duplicates.has(name)) throw Error('Имя ' + name + ' задано несколько раз');
       const bindings = new Map(), missing = [];
       const subscript = kind === 'variable' ? name.match(/_([a-z])$/)?.[1] : undefined;
@@ -975,15 +1091,24 @@ export function solveRows(sources, evaluate, options = [], spatial = false) {
         if (binding.template && binding.parameter === subscript) parameter = subscript;
         bindings.set(key, binding);
       }
+      if (!missing.length && (row.algebra || [...bindings.values()].some(binding => binding.data)))
+        root = foldArrays(root,bindings,row.options,evaluate,timings);
       if (missing.length) {
         result = { kind: 'error', error: 'Не заданы параметры', missing: [...new Set(missing)] };
+      } else if (root.data) {
+        if (!['vector','variable','value'].includes(kind)) throw Error('Задайте вектор или матрицу отдельной строкой');
+        const { data } = root;
+        result = { kind: matrix(data) ? 'matrix' : 'vector', name, data, size: data.length };
       } else if (kind === 'interval') {
         const interval = [root.left, root.arg].map(node =>
           evaluate(encode(node, bindings, row.options, evaluate, timings)));
         if (!interval.every(Number.isFinite)) throw Error('Проверьте границы интервала');
         result = { kind, interval };
+      } else if (kind === 'vector') {
+        const vector = encode(root, bindings, row.options, evaluate, timings, { vector: true });
+        result = { kind, name, signature: row.signature, ...vector };
       } else if (parameter) {
-        const template = encode(root, bindings, row.options, evaluate, timings, parameter);
+        const template = encode(root, bindings, row.options, evaluate, timings, { parameter });
         result = { kind: 'sequence', name, parameter, template };
         // Keep ordinary scalar uses of a_n working when a global n exists.
         // Within a sum, the local index always takes precedence.

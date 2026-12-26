@@ -8,7 +8,7 @@ import { setupPanel } from 'panel';
 import { setupReorder } from 'reorder';
 import { setupSliders } from 'sliders';
 import { setupCalculus } from 'calculus';
-import { typeset } from 'formula';
+import { typeset, matrixResult } from 'formula';
 import { setupArgumentHint } from 'editor';
 import { palette, weights, lineTypes, limit, storageKey, makeRow, project, parseProject } from 'project';
 
@@ -57,7 +57,8 @@ function activeCurves() {
   for (const row of state.rows) {
     const result = programs.get(row);
     if (state.mode !== '2d' && !state.section && result?.code && row.transparency === 100) continue;
-    if (row.visible && (result?.code || result?.interval)) curves.push({
+    if (row.visible && (result?.code || result?.interval || result?.drawable)) curves.push({
+      data: result.data, matrix: result.kind === 'matrix',
       interval: result.interval,
       opacity: (100 - (row.transparency ?? 0)) / 100,
       color: curveColor(row.color), width: row.width, lineType: row.lineType,
@@ -84,7 +85,7 @@ function applyTheme() {
   rows.querySelectorAll('.row').forEach((el, i) => {
     const row = state.rows[i];
     const result = programs.get(row);
-    el.style.setProperty('--curve', result?.code || result?.interval ? curveColor(row.color) : 'var(--accent)');
+    el.style.setProperty('--curve', result?.code || result?.interval || result?.drawable ? curveColor(row.color) : 'var(--accent)');
   });
 }
 applyTheme();
@@ -224,6 +225,16 @@ $('#new').onclick = () => {
   rows.querySelector('input').focus();
 };
 $('#demo').onclick = () => { remember(); load(project(true)); };
+$('#rotation-demo').onclick = () => {
+  const next = project();
+  next.title = 'Поворот вектора';
+  next.rows = ['t = 1.5', 'A = {{cos(t), -sin(t)}, {sin(t), cos(t)}}',
+    'v = {3, 2}', 'w = A*v', 'norm(v)', 'norm(w)'].map((source,i) => makeRow(Math.max(0,i-1),source));
+  next.rows[0].slider = { min: -3.14, max: 3.14, step: .01 };
+  remember();
+  keyboard.hide();
+  load(next);
+};
 $('#waves').onclick = () => {
   const next = project();
   next.mode = '3d';
@@ -316,7 +327,19 @@ function showStyle(row, el) {
   const types = $('#line-types'), picker = $('#custom-color');
   const surface = state.mode !== '2d' && !state.section && !!programs.get(row)?.code;
   const complex = surface && state.mode === 'complex';
-  popup.querySelector('h2').textContent = surface ? 'Цвет поверхности' : 'Цвет линии';
+  const result = programs.get(row);
+  const field = result.kind === 'matrix';
+  popup.querySelector('h2').textContent = result.drawable ? (field ? 'Векторное поле' : 'Вектор') :
+    surface ? 'Цвет поверхности' : 'Цвет линии';
+  $('#arrow-style').hidden = !result.drawable;
+  $('#arrow-style span').textContent = field ? 'Показывать поле' : 'Показывать стрелку';
+  const visible = $('#arrow-visible');
+  visible.checked = row.visible;
+  visible.onchange = () => {
+    remember();
+    row.visible = visible.checked;
+    refresh();
+  };
   $('#phase-style').hidden = !complex;
   $('#phase-style span').textContent = realImagView() ? 'Цвет по мнимой части' : 'Цвет по аргументу';
   const key = colorSetting();
@@ -413,9 +436,13 @@ function suggestions(row, el, result) {
   const host = el.querySelector('.suggestions');
   const names = result.missing;
   const hiddenSlider = result.literal && row.slider?.hidden;
-  host.hidden = !names && !hiddenSlider && !result.zeroBound;
+  const switchMode = result.arrayMode && !result.drawable;
+  const { logX, logY, logZ } = plot.settings;
+  const logarithmic = result.drawable && row.visible && (logX || logY || (state.mode === '3d' && logZ));
+  host.hidden = !names && !hiddenSlider && !result.zeroBound && !switchMode && !logarithmic;
   if (host.hidden) return;
-  const key = result.zeroBound ? 'zero:' + result.zeroBound : names?.join(',') ?? 'hidden';
+  const key = switchMode ? result.arrayMode : logarithmic ? 'axes' :
+    result.zeroBound ? 'zero:' + result.zeroBound : names?.join(',') ?? 'hidden';
   if (host.dataset.key === key) return;
   host.dataset.key = key;
   host.replaceChildren();
@@ -424,6 +451,14 @@ function suggestions(row, el, result) {
     button.textContent = label;
     button.onclick = run;
     host.append(button);
+  }
+  if (switchMode) {
+    action('Перейти в ' + result.arrayMode.toUpperCase(), () => $('[data-mode="'+result.arrayMode+'"]').click());
+    return;
+  }
+  if (logarithmic) {
+    host.textContent = 'Для стрелок отключите логарифмические шкалы.';
+    return;
   }
   if (result.zeroBound) {
     const name = result.zeroBound;
@@ -449,6 +484,11 @@ function suggestions(row, el, result) {
   if (names.length > 1) action('Все', () => add(names));
 }
 
+function numericLiteral(node) {
+  if (node.token === '{') return node.args.every(numericLiteral);
+  if (node.op === 7 || node.positive) return numericLiteral(node.arg);
+  return node.op === 0 && /^[\d.]/.test(node.token);
+}
 function update(row, el, result) {
   const previous = programs.get(row);
   if (previous?.code && previous.spatial === result.spatial && previous.kind === result.kind &&
@@ -459,12 +499,18 @@ function update(row, el, result) {
   input.placeholder = state.mode === 'complex' ? 'f(z) = z^2 + 1' :
     state.mode === '3d' ? 'z = sin(x)cos(y)' : 'Введите выражение';
   const color = el.querySelector('.color');
-  const plotRow = !!(result.code || result.interval);
+  if (result.data && [2,3].includes(result.size) && (result.kind === 'vector' || result.data[0].length === result.size))
+    result.arrayMode = result.size + 'd';
+  result.drawable = !state.section && result.arrayMode === state.mode;
+  const plotRow = !!(result.code || result.interval || result.drawable);
+  const symbol = result.drawable ? result.kind : 'wave';
+  if (!color.querySelector('.'+symbol)) color.innerHTML = icon(symbol);
   el.style.setProperty('--curve', plotRow ? curveColor(row.color) : 'var(--accent)');
   el.classList.toggle('muted', plotRow && !row.visible);
   const style = el.querySelector('.style');
   color.hidden = style.hidden = !plotRow;
-  style.title = state.mode !== '2d' && !state.section && result.code ? 'Цвет, прозрачность и сетка поверхности' : 'Цвет, тип и толщина линии';
+  style.title = result.drawable ? 'Видимость, цвет и толщина стрелок' :
+    state.mode !== '2d' && !state.section && result.code ? 'Цвет, прозрачность и сетка поверхности' : 'Цвет, тип и толщина линии';
   colorIndicator(el, state.mode === 'complex' && !state.section && !!result.code && row[colorSetting()] !== false);
   color.setAttribute('aria-pressed', row.visible);
   color.title = row.visible ? 'Скрыть график' : 'Показать график';
@@ -473,16 +519,23 @@ function update(row, el, result) {
   const display = el.querySelector('.pretty');
   typeset(display, row.source, result);
   const output = el.querySelector('.result');
-  output.hidden = result.value === undefined || result.literal;
+  output.hidden = result.data ? numericLiteral(result.formula.at(-1)) : result.value === undefined || result.literal;
   if (!output.hidden) {
     const format = n => {
       const value = Number(n.toPrecision(12));
       return String(Number.isFinite(value) ? value : n).replace('-', '−');
     };
-    const text = typeof result.value === 'number' ? format(result.value) :
+    const list = values => '{' + values.map(format).join(', ') + '}';
+    const text = result.data ? (result.kind === 'matrix' ? '{' + result.data.map(list).join(', ') + '}' : list(result.data)) :
+      typeof result.value === 'number' ? format(result.value) :
       formatComplex(result.value.re, result.value.im, format);
-    if (output.textContent !== text) output.textContent = text;
-    output.classList.toggle('below', text.length > 14 || text.length + row.source.length > 20);
+    if (output.dataset.value !== text) {
+      output.dataset.value = text;
+      if (result.kind === 'matrix') output.replaceChildren(matrixResult(result.data,format));
+      else output.textContent = text;
+    }
+    output.classList.toggle('below', !!result.data || text.length > 14 || text.length + row.source.length > 20);
+    output.classList.toggle('compact-array', !!result.data && text.length > 26);
   }
   const error = el.querySelector(':scope > .error');
   error.hidden = !result.error || !!result.missing;
@@ -507,6 +560,13 @@ function refresh() {
   plot.redraw();
   saveSoon();
 }
+$('#plot-settings').addEventListener('change', e => {
+  if (!e.target.dataset.setting?.startsWith('log')) return;
+  state.rows.forEach((row,i) => {
+    const result = programs.get(row);
+    if (result?.drawable) suggestions(row,rows.children[i],result);
+  });
+});
 const cancelReorder = setupReorder(rows, (from, to) => {
   remember();
   const [row] = state.rows.splice(from, 1);
@@ -535,6 +595,11 @@ function mount(row, index) {
   const input = el.querySelector('.rhs input');
   input.value = row.source;
   const output = el.querySelector('.result');
+  output.oncopy = e => {
+    if (!output.querySelector('math')) return;
+    e.clipboardData.setData('text/plain',output.dataset.value);
+    e.preventDefault();
+  };
   output.onclick = () => {
     // Include the complete value even when clicking on the decorative '='.
     window.getSelection().selectAllChildren(output);
@@ -728,7 +793,10 @@ function addOperation(id) {
 const keyboard = setupKeyboard(() => {
   if (lastInput?.isConnected) return lastInput;
   return [...rows.querySelectorAll('.rhs input')].find(input => !input.value) || addRow();
-}, nextRow, addOperation);
+}, nextRow, addOperation, name => state.rows.some(row => {
+  const result = programs.get(row);
+  return result?.kind === 'vector' && result.name === name;
+}));
 document.addEventListener('keydown', e => {
   if (modal.open || e.isComposing) return;
   if (e.key === 'Escape' && menu) {

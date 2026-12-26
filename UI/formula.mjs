@@ -24,7 +24,7 @@ function mark(el, at, length = 1) {
   return el;
 }
 function fence(body, left = '(', right = ')', open, close) {
-  const tall = 'mfrac, msqrt, munderover, .limits, .terms';
+  const tall = 'mfrac, msqrt, munderover, .limits, .terms, .matrix';
   const stretch = body.matches(tall) || !!body.querySelector(tall);
   return row(mark(delimiter(left, stretch), open), body, mark(delimiter(right, stretch), close));
 }
@@ -65,11 +65,27 @@ function render(node, unwrap = false) {
   return result;
 }
 
+function matrixTable(rows, open, close) {
+  const table = math('mtable', ...rows.map(items => math('mtr', ...items.map(item => math('mtd', item)))));
+  table.classList.add('matrix');
+  return fence(table,'[',']',open,close);
+}
+
+export function matrixResult(data, format) {
+  return math('math',matrixTable(data.map(items => items.map(x => math('mn',format(x))))));
+}
+
 function content({ token, left, arg, second, separator, args, separators, binder, body, prime, order, at, open, close, binderAt, partial, sign, signAt }) {
   const call = (child, a, b) => fence(child, a, b, open, close);
   if (args) {
+    if (token === '{' && args.every(item => item.token === '{'))
+      return matrixTable(args.map(item => item.args.map(cell => render(cell))),at,close);
     const list = row(render(args[0]));
     args.slice(1).forEach((item, i) => list.append(mark(op(';'), separators[i]), render(item)));
+    if (token === '{') {
+      list.classList.add('terms');
+      return fence(list, '{', '}', at, close);
+    }
     return row(mark(upright(token), at, token.length), call(list));
   }
   switch (token) {
@@ -166,7 +182,7 @@ function fit(target) {
   if (!root || !target.clientWidth) return;
   root.style.fontSize = '';
   target.classList.remove('wide');
-  for (const table of root.querySelectorAll('mtable')) {
+  for (const table of root.querySelectorAll('mtable:not(.matrix)')) {
     const terms = row();
     terms.classList.add('terms');
     for (const line of table.children) terms.append(...line.firstChild.childNodes);
@@ -272,6 +288,8 @@ export function typeset(target, source, result) {
     el.dataset.start = a;
     el.dataset.end = b;
     if (source[a] === ',' && el.textContent === ';') el.textContent = ',';
+    if (el.localName === 'mi' && b === a+1 && /[A-Z]/.test(source[a]) &&
+        el.textContent === source[a].toLowerCase()) el.textContent = source[a];
     if (a === b && draft) el.classList.add('placeholder');
   }
   target.replaceChildren(root);

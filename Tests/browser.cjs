@@ -50,11 +50,108 @@ async function checkStart(page) {
   await page.click('#redo');
   await showKeyboard(page);
   assert.deepEqual(await operations.allTextContents(), ['∫', 'Σ', 'd/dx', 'Γ', '!', '∞']);
-  assert.deepEqual(await realKeys.allTextContents(), ['max', 'min', 'avg', 'geom_mean', '≈', ';']);
+  assert.deepEqual(await realKeys.allTextContents(), ['max', 'min', 'avg', 'geom_mean', '≈', '{ }', '[A]', ';']);
   await page.reload();
   await page.waitForSelector('.row');
   assert.ok(await page.isHidden('#keys'));
   assert.equal(await page.inputValue('.rhs input'), '');
+}
+
+async function checkVectors(page) {
+  const field = i => page.locator('.rhs input').nth(i);
+  const row = i => page.locator('.row').nth(i);
+  for (const [i, source] of ['f_1=x^2','f_2=x+1'].entries()) {
+    await field(i).fill(source);
+    await field(i).press('Enter');
+  }
+  await showKeyboard(page);
+  await field(2).fill('v_1=f_1, f_2');
+  await field(2).evaluate(input => input.setSelectionRange(4,input.value.length));
+  await page.click('[data-key="{}"]');
+  assert.equal(await field(2).inputValue(),'v_1={f_1, f_2}');
+  assert.equal(await row(2).locator('msub').count(),3);
+  assert.deepEqual(await row(2).locator('mo').allTextContents(),['=','{',',','}']);
+  assert.ok(await row(2).locator('.color').isHidden());
+  await field(2).press('Enter');
+  await field(3).fill('g=v_1');
+  await field(3).evaluate(input => input.setSelectionRange(2,5));
+  await page.click('[data-key="avg"]');
+  assert.equal(await field(3).inputValue(),'g=avg(v_1)');
+  assert.ok(await row(3).locator('.color').isVisible());
+  await field(3).press('Enter');
+  await field(4).fill('g(3)');
+  assert.equal(await row(4).locator('.result').textContent(),'6.5');
+  await field(1).fill('f_2=x+2');
+  assert.equal(await row(4).locator('.result').textContent(),'7');
+  await page.setViewportSize({width:320,height:750});
+  assert.ok(await page.locator('#keys').evaluate(el => el.scrollWidth <= el.clientWidth));
+  await page.reload();
+  assert.equal(await field(2).inputValue(),'v_1={f_1, f_2}');
+  assert.equal(await row(4).locator('.result').textContent(),'7');
+  assert.equal(await page.locator('.rhs input[aria-invalid=true]').count(),0);
+}
+
+async function checkAlgebra(page) {
+  const row = i => page.locator('.row').nth(i);
+  const field = i => row(i).locator('.rhs input');
+  const result = i => row(i).locator('.result').textContent();
+  const colors = async () => {
+    const {data} = PNG.sync.read(await page.locator('#labels').screenshot());
+    let blue = 0, red = 0, green = 0;
+    for (let i=0; i<data.length; i+=4) {
+      const [r,g,b] = data.subarray(i,i+3);
+      if (b-r > 80 && b-g > 55) blue++;
+      if (r-b > 80 && r-g > 80) red++;
+      if (g-r > 80 && g-b > 10) green++;
+    }
+    return {blue,red,green};
+  };
+  await page.click('#document');
+  await page.click('#rotation-demo');
+  assert.equal(await row(1).locator('.pretty mtd').count(),4);
+  assert.equal(await result(4),await result(5));
+  const w = await result(3);
+  await row(0).getByRole('slider').press('ArrowLeft');
+  assert.notEqual(await result(3),w);
+  const before = await colors();
+  assert.ok(before.blue > 1000 && before.red > 200 && before.green > 200);
+  await row(1).locator('.style').click();
+  await page.uncheck('#arrow-visible');
+  await page.keyboard.press('Escape');
+  const after = await colors();
+  assert.ok(after.blue < before.blue/3 && after.green > 200 && after.red > 200);
+  await row(2).locator('.style').click();
+  await page.uncheck('#arrow-visible');
+  await page.keyboard.press('Escape');
+  await page.reload();
+  await row(3).waitFor();
+  assert.equal(await row(1).locator('.color').getAttribute('aria-pressed'),'false');
+  assert.equal(await row(2).locator('.color').getAttribute('aria-pressed'),'false');
+  const hidden = await colors();
+  assert.ok(hidden.red < 50 && hidden.green > 200);
+  const saved = JSON.parse(readFileSync(await download(page,'#json'),'utf8'));
+  assert.deepEqual(saved.rows.slice(1,4).map(r => r.visible), [false,false,true]);
+  const png = PNG.sync.read(readFileSync(await download(page,'#png')));
+  assert.ok(png.data.some((c,i) => i%4 === 1 && c === 164 && png.data[i-1] === 0));
+  await page.click('.brand');
+  await showKeyboard(page);
+  await page.click('#toggle-linear');
+  await page.getByRole('button',{name:'3×3',exact:true}).click();
+  assert.equal(await row(0).locator('.pretty mtd').count(),9);
+  await page.click('#toggle-keys');
+  await row(0).locator('.suggestions button').click();
+  assert.equal(await page.getAttribute('[data-mode="3d"]','aria-pressed'),'true');
+  await field(0).press('End');
+  await field(0).press('Enter');
+  await field(1).fill('v={2,1,3}');
+  const space = await colors();
+  assert.ok(space.blue > 500 && space.red > 150);
+  const png3d = PNG.sync.read(readFileSync(await download(page,'#png')));
+  assert.ok(png3d.data.some((c,i) => i%4 === 0 && c === 238 && png3d.data[i+1] === 80));
+  await row(0).locator('.color').click();
+  assert.ok((await colors()).blue < space.blue/3);
+  await row(1).locator('.color').click();
+  await page.locator('#labels').waitFor({state:'hidden'});
 }
 
 async function checkMigration(browser) {
@@ -1231,6 +1328,12 @@ async function checkSums(page, fallback = false) {
     await checkStart(start);
     await checkTrig(start);
     await start.close();
+    const vectors = await open(browser);
+    await checkVectors(vectors);
+    await vectors.close();
+    const algebra = await open(browser);
+    await checkAlgebra(algebra);
+    await algebra.close();
     const page = await open(browser);
     await checkPanelWidth(page);
     await checkDrawing(page);

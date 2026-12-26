@@ -1,4 +1,5 @@
 import { drawDiagram, drawNode } from 'preview';
+import { drawArrows } from 'arrows';
 import { grid, labels, formatNumber, formatComplex, formatAxis, axisValue, axisPosition } from 'grid';
 import { createRenderer, exportCurves, strokeSegments } from 'renderer';
 import { icon } from 'icons';
@@ -141,7 +142,7 @@ export function createPlot(kernel, readCurves, save) {
       }
       return segments;
     }
-    const lines = curves.filter(c => !c.interval);
+    const lines = curves.filter(c => c.code);
     if (exporting) exportCurves(ctx,v,lines,withPoints);
     else {
       renderer.render(v,lines,withPoints);
@@ -149,6 +150,7 @@ export function createPlot(kernel, readCurves, save) {
       ctx.resetTransform();
       ctx.clearRect(0,0,labelCanvas.width,labelCanvas.height);
     }
+    if (!preview) drawArrows(ctx,v,curves);
     labels(ctx,v,settings,colors);
     ctx.save();
     ctx.setTransform(v.dpr,0,0,v.dpr,0,0);
@@ -169,7 +171,15 @@ export function createPlot(kernel, readCurves, save) {
       const w = Math.round(v.width*v.dpr), h = Math.round(v.height*v.dpr);
       if (gridCanvas.width !== w) gridCanvas.width = w;
       if (gridCanvas.height !== h) gridCanvas.height = h;
-      space.draw(gridContext, v, activeOrbit, settings, colors, curves);
+      const scene = space.draw(gridContext, v, activeOrbit, settings, colors, curves);
+      labelCanvas.hidden = !curves.some(c => c.data);
+      if (!labelCanvas.hidden) {
+        if (labelCanvas.width !== w) labelCanvas.width = w;
+        if (labelCanvas.height !== h) labelCanvas.height = h;
+        labelContext.resetTransform();
+        labelContext.clearRect(0,0,w,h);
+        drawArrows(labelContext,scene,curves);
+      }
       return;
     }
     const bands = curves.filter(c => c.interval);
@@ -324,7 +334,7 @@ export function createPlot(kernel, readCurves, save) {
     if (match) return showProbe(match,[match.x,match.y],v,
       clamp(Math.ceil(Math.log10(Math.max(v.sx,v.sy))) + 4, 8, 17));
     for (const curve of visibleCurves()) {
-      if (curve.interval) continue;
+      if (!curve.code) continue;
       const hit = curve.implicit ? nearestContour(curve, v, p, best)
         : { px: p.x, py: v.oy - axisPosition(kernel.evaluatePlane(curve.code, v, false, x), v.logY)*v.sy };
       if (!hit) continue;
@@ -649,7 +659,9 @@ export function createPlot(kernel, readCurves, save) {
       canvas.height = Math.round(v.height * v.dpr);
       const ctx = canvas.getContext('2d');
       if (spatial) {
-        space.draw(ctx, v, activeOrbit, settings, colors, readCurves(), true);
+        const curves = readCurves();
+        const scene = space.draw(ctx, v, activeOrbit, settings, colors, curves, true);
+        drawArrows(ctx,scene,curves);
         canvas.toBlob(callback);
         return;
       }

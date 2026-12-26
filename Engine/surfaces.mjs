@@ -1,4 +1,4 @@
-import { limitOrbit } from 'scale';
+import { limitOrbit } from './scale.mjs';
 
 // One cyclic scale from -π to π, shared by both renderers, the legend and
 // the probe. Interpolate RGB, so the angle wrap never crosses the spectrum.

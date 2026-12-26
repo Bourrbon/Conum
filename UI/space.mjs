@@ -285,6 +285,7 @@ export function createSpace(kernel, host, redraw) {
       const meshes = [], bands = [];
       for (const curve of curves) {
         if (curve.interval) { bands.push(curve); continue; }
+        if (!curve.code) continue;
         const mesh = sample(curve, v);
         if (mesh?.indices.length) meshes.push({ mesh, curve });
       }
@@ -320,6 +321,7 @@ export function createSpace(kernel, host, redraw) {
         ctx.resetTransform();
         ctx.drawImage(layer, 0, 0);
       }
+      return v;
     },
     hit(p) { return visible && pickSurface(visible.v, visible.meshes, p); },
     pick(p) {

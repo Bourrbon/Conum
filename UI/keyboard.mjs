@@ -1,8 +1,9 @@
 import { icon } from 'icons';
-import { isVariadic, trigNames } from 'expression';
+import { isVariadic, normalize, trigNames } from 'expression';
+import { linearCalls } from 'linear';
 
 // Buttons change the same text selection as the physical keyboard.
-export function setupKeyboard(resolveField, nextRow, addOperation) {
+export function setupKeyboard(resolveField, nextRow, addOperation, isVector) {
   const keys = document.querySelector('#keys');
   const toggle = document.querySelector('#toggle-keys');
   const higher = document.querySelector('#add-higher');
@@ -35,16 +36,27 @@ export function setupKeyboard(resolveField, nextRow, addOperation) {
     }
     const selected = input.value.slice(a, b);
     let insert = ({ 'x²': '^2', 'xⁿ': '^', 'aₙ': '_', '×': '*', '−': '-', '÷': '/' })[key] ?? key;
-    let jump = 0;
+    let jump = 0, select = 0;
     if (key === 'backspace') {
       if (a === b) {
-        if (input.value[a-1] === '(' && input.value[a] === ')') b++;
+        if (['()', '{}'].includes(input.value.slice(a-1,a+1))) b++;
         a = Math.max(0, a-1);
       }
       insert = '';
+    } else if (key === '{}') {
+      insert = '{' + selected + '}';
+      jump = selected ? 0 : 1;
+    } else if (key === '2×2' || key === '3×3') {
+      insert = key === '2×2' ? '{{1, 0}, {0, 1}}' : '{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}';
+      jump = insert.length - 2;
+      select = 1;
+    } else if (['dot','cross','solve'].includes(key)) {
+      insert = key + '(' + selected + '; )';
+      jump = selected ? 1 : 3;
     } else if (isVariadic(key)) {
-      insert = key + '(' + selected + (selected ? '; ' : '') + ')';
-      jump = 1;
+      const vector = isVector(normalize(selected)) || /^\s*\{.*\}\s*$/.test(selected);
+      insert = key + '(' + selected + (selected && !vector ? '; ' : '') + ')';
+      jump = vector ? 0 : 1;
     } else if (wrap || ['sin','cos','tan','ln','gamma','√','(','conj','re','im','arg','abs'].includes(key)) {
       const prefix = key === '(' ? '' : key === '√' ? 'sqrt' : key;
       insert = prefix + '(' + selected + ')';
@@ -54,11 +66,11 @@ export function setupKeyboard(resolveField, nextRow, addOperation) {
       return;
     } else if (key === 'x²' || key === 'xⁿ' || key === '!') {
       if (selected) insert = '(' + selected + ')' + insert;
-      else if (/(^|[=+*/^(;,-])\s*$/.test(input.value.slice(0,a))) insert = axis + insert;
+      else if (/(^|[=+*/^({;,-])\s*$/.test(input.value.slice(0,a))) insert = axis + insert;
     }
     if (input.value.length + insert.length - b + a > input.maxLength) return;
     input.setRangeText(insert, a, b, 'end');
-    input.setSelectionRange(a + insert.length - jump, a + insert.length - jump);
+    input.setSelectionRange(a + insert.length - jump, a + insert.length - jump + select);
     input.dispatchEvent(new Event('input', { bubbles: true }));
   }
   for (const button of keys.querySelectorAll('button')) {
@@ -99,7 +111,26 @@ export function setupKeyboard(resolveField, nextRow, addOperation) {
     }
   }
   keys.append(trig);
+  const linear = document.createElement('div');
+  linear.id = 'linear-keys';
+  linear.hidden = true;
+  for (const key of ['2×2','3×3','{}','A','B','v','u',...linearCalls,';','Назад']) {
+    const button = document.createElement('button');
+    button.textContent = key;
+    button.onmousedown = e => e.preventDefault();
+    button.onclick = () => {
+      linear.hidden = true;
+      if (key !== 'Назад') press(key,linearCalls.includes(key));
+    };
+    linear.append(button);
+  }
+  keys.append(linear);
+  document.querySelector('#toggle-linear').onclick = () => {
+    linear.hidden = false;
+    keys.scrollTop = 0;
+  };
   function setTrig(show) {
+    linear.hidden = true;
     trig.hidden = !show;
     switchLayout.textContent = show ? '123 · Основная' : 'Тригонометрия';
     keys.scrollTop = 0;
@@ -121,6 +152,7 @@ export function setupKeyboard(resolveField, nextRow, addOperation) {
   toggle.onmousedown = e => e.preventDefault();
   toggle.onclick = () => toggleKeys(keys.hidden);
   function setMode(mode) {
+    linear.hidden = true;
     const complex = mode === 'complex';
     keys.querySelector('#real-keys').hidden = complex;
     keys.querySelector('#complex-keys').hidden = !complex;

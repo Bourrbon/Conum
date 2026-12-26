@@ -46,13 +46,13 @@ export function argumentHint(text, cursor, complex = false) {
   let call;
   for (let i=0; i<text.length; i++) {
     const ch = text[i];
-    if (ch === '(') {
-      const match = text.slice(0,i).match(/(integral|int|∫|sum|∑|σ|approx|diffn?|d\s*\/\s*d[xyz])\s*$/i);
+    if (ch === '(' || ch === '{' || ch === '[') {
+      const match = ch === '(' ? text.slice(0,i).match(/(integral|int|∫|sum|∑|σ|approx|diffn?|d\s*\/\s*d[xyz])\s*$/i) : null;
       const name = match?.[1].toLowerCase().replace(/\s/g,'');
       const frame = { name, start:i+1, end:text.length, semi:[], comma:[] };
       stack.push(frame);
       if (name && i < cursor) call = frame;
-    } else if (ch === ')') {
+    } else if (ch === ')' || ch === '}' || ch === ']') {
       const frame = stack.pop();
       if (frame) {
         frame.end = i;

@@ -187,6 +187,12 @@ h1 { font-size: 18px; font-weight: 600; letter-spacing: -.3px; }
   math-style: normal; width: max-content;
 }
 .pretty mtd { text-align: left; padding: .12em 0; math-style: normal; }
+.matrix mtd { text-align: center; padding: .1em .33em; math-style: normal; }
+.result:has(.matrix) { display: flex; align-items: center; gap: .3em; overflow-x: auto; scrollbar-width: thin; }
+.result math { flex: none; font-family: "Cambria Math", math; }
+.result.below.compact-array { font-size: 15px; }
+.result.compact-array:has(.matrix) { padding-inline: 5px; font-size: 14px; }
+.result.compact-array .matrix mtd { padding-inline: .2em; }
 .pretty mfrac { math-style: compact; }
 .pretty math, .pretty math * { pointer-events: none; }
 .rhs input { background: transparent; padding: 0; border: none; outline: none; height: 100%; min-height: 40px; width: 100%; min-width: 0; caret-color: var(--accent); }
@@ -333,13 +339,16 @@ h1 { font-size: 18px; font-weight: 600; letter-spacing: -.3px; }
 #complex-keys { display: contents; }
 #real-keys {
   grid-column: 1 / -1; display: grid; gap: inherit;
-  grid-template-columns: 1fr 1fr 1fr 2fr 1fr 1fr;
+  grid-template-columns: 1fr 1fr 1fr 2fr repeat(4,1fr);
 }
 #keys #real-keys button { font-size: 16px; }
 #keys #real-keys [data-key="geom_mean"] { font-size: 14px; }
 #keys #add-approx { font-size: 21px; }
 #complex-keys i { text-decoration: overline; }
-#keys:has(#trig-keys:not([hidden])) > :is(button,#real-keys,#complex-keys) { display: none; }
+#keys:has(:is(#trig-keys,#linear-keys):not([hidden])) > :is(button,#real-keys,#complex-keys) { display: none; }
+#linear-keys { display: grid; grid-column: 1 / -1; grid-template-columns: repeat(3,minmax(0,1fr)); gap: inherit; }
+#linear-keys button { font: 16px var(--math); }
+#linear-keys button:nth-child(-n+4), #linear-keys button:last-child { background: var(--function-key); }
 #trig-keys { display: grid; grid-column: 1 / -1; grid-template-columns: repeat(4, minmax(0,1fr)); gap: inherit; }
 #trig-keys button:nth-child(4n+2), #trig-keys button:nth-child(4n) { background: var(--function-key); }
 #keys #add-integral { font-size: 24px; }
@@ -429,7 +438,7 @@ h2 { font-size: 16px; font-weight: 600; letter-spacing: -.25px; }
 .swatches, #palette, #line-types, #weights { display: flex; justify-content: space-between; gap: 5px; }
 .swatches, #line-types { margin-bottom: 16px; }
 #palette { flex: 1; }
-#phase-style { padding: 0 0 12px; }
+#phase-style, #arrow-style { padding: 0 0 12px; }
 #palette button, .popover .picker { width: 26px; height: 26px; padding: 0; border-radius: 50%; color: var(--plot-bg); }
 #palette button:hover, .picker:hover { outline: 3px solid var(--border); }
 .picker { position: relative; background: conic-gradient(#f25, #fc3, #1c8, #0bf, #94f, #f25); }
