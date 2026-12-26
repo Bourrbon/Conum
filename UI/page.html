@@ -208,13 +208,13 @@
     <button id="rename"><i data-icon="edit"></i>Переименовать</button>
     <button id="new"><i data-icon="plus"></i>Новый график</button>
     <button id="open"><i data-icon="folder"></i>Открыть из файла</button>
-    <button id="parameters"><i data-icon="settings"></i>Пример со слайдерами</button>
+    <button id="demo"><i data-icon="wave"></i>Пример графиков</button>
     <button id="rotation-demo"><i data-icon="vector"></i>Поворот вектора</button>
+    <button id="rotation-3d-demo"><i data-icon="vector"></i>Поворот вектора в 3D</button>
     <button id="waves"><i data-icon="wave"></i>Волны в 3D</button>
     <button id="complex-demo"><i data-icon="wave"></i>Нули и полюса в ℂ</button>
     <button id="re-im-demo"><i data-icon="wave"></i>Квадрат z² · Re–Im</button>
     <button id="fourier"><i data-icon="wave"></i>Ряд Фурье</button>
-    <button id="demo"><i data-icon="wave"></i>Вернуть примеры</button>
   </div>
   <input id="file" type="file" accept=".json,application/json" hidden>
   <div id="plot-settings" class="popover" hidden>
@@ -252,6 +252,18 @@
     <div id="line-types"></div>
     <h2>Толщина</h2>
     <div id="weights"></div>
+    <section id="projections" hidden>
+      <div class="projection-heading">
+        <h2>Проекции</h2>
+        <button id="all-projections">Все</button>
+      </div>
+      <div class="projection-row" role="group" aria-label="Проекции на оси">
+        <span>На оси</span><div id="projection-axes"></div>
+      </div>
+      <div class="projection-row" role="group" aria-label="Проекции на плоскости">
+        <span>На плоскости</span><div id="projection-planes"></div>
+      </div>
+    </section>
     <div id="surface-style" hidden>
       <label for="transparency">Прозрачность <output for="transparency" aria-hidden="true">0%</output></label>
       <input id="transparency" type="range" min="0" max="100" step="1" value="0">
@@ -279,6 +291,7 @@
       <h3>Линейная алгебра</h3>
       <p>Введите в отдельных строках <code>v = {3, 2}</code>, <code>A = {{0, -1}, {1, 0}}</code> и <code>w = A*v</code>. Получится поворот на 90° против часовой стрелки. Стрелка w укажет на (−2, 3). Клавиша <b>[A]</b> открывает шаблоны матриц и операции.</p>
       <p>В каждой точке p поле показывает вектор A·p. Длины стрелок одного поля масштабируются одинаково. Нажмите <b>…</b> в строке, чтобы скрыть поле или стрелку и изменить оформление. Для 2D нужны две координаты или матрица 2×2, для 3D — три координаты или матрица 3×3. Используйте линейные оси без среза.</p>
+      <p>Чтобы увидеть проекции вектора, откройте <b>… → Проекции</b> в его строке. На каждой выбранной оси стрелка идёт от нуля до значения координаты. В 2D доступны X и Y, в 3D также Z и проекции на грани XY, XZ, YZ.</p>
       <p>Для числовых векторов доступны <code>u+v</code>, <code>2*v</code>, <code>v/2</code>, скалярное произведение <code>dot(u,v)</code> или <code>u*v</code>, длина <code>norm(v)</code>, единичный вектор <code>unit(v)</code> и векторное произведение <code>cross(u,v)</code> в трёх измерениях.</p>
       <p>Для матриц доступны сложение, вычитание, произведение <code>A*B</code>, целые степени, <code>transpose(A)</code>, ранг <code>rank(A)</code>, след <code>trace(A)</code>, определитель <code>det(A)</code> и обратная матрица <code>inv(A)</code>. Для решения A·x = b введите <code>solve(A,b)</code>. Можно использовать параметры со слайдерами.</p>
       <p>Раскройте <b>Клавиатуру</b> под списком выражений. В верхнем ряду находятся <b>∫</b>, <b>Σ</b>, <b>d/dx</b>, <b>Γ</b>, <b>!</b> и <b>∞</b>. В комплексном режиме производная обозначена <b>d/dz</b>.</p>

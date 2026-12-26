@@ -1,6 +1,7 @@
 import { initialCamera, defaultSettings } from 'plot';
 import { initialOrbit } from 'space';
 import { approximationSettings, compile } from 'expression';
+import { projectionTargets } from 'arrows';
 
 export const palette = ['#3365f6', '#ee5058', '#00a480', '#9252db', '#ef8b22', '#27354f'];
 export const weights = [1.75, 2.8, 4.5];
@@ -46,7 +47,7 @@ export function parseProject(text) {
   const state = project();
   state.title = value.title.trim();
   state.rows = value.rows.map(({ source, visible, color, width, lineType = 'solid', transparency = 0,
-    phase = true, imaginaryColor = true, slider, integrals, approximations }) => {
+    phase = true, imaginaryColor = true, slider, integrals, approximations, projections }) => {
     check(typeof source === 'string' && source.length <= 512 && typeof visible === 'boolean');
     check(typeof color === 'string' && /^#[0-9a-f]{6}$/i.test(color));
     check(weights.includes(width) && lineTypes.includes(lineType));
@@ -57,6 +58,12 @@ export function parseProject(text) {
     if (transparency) row.transparency = transparency;
     if (!phase) row.phase = false;
     if (!imaginaryColor) row.imaginaryColor = false;
+    if (projections !== undefined) {
+      const allowed = projectionTargets(3);
+      check(Array.isArray(projections) && projections.length <= allowed.length &&
+        projections.every(target => allowed.includes(target)));
+      row.projections = [...new Set(projections)];
+    }
     if (value.version === 2 && integrals !== undefined) {
       check(Array.isArray(integrals) && integrals.length <= 64);
       row.integrals = integrals.map(item => {

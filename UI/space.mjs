@@ -56,15 +56,17 @@ export function sceneAxes(v) {
   const modulus = complex && !v.realImag;
   const floor = v.fixedAxes || modulus || v.depth[2] >= 0 ? -1 : 1;
   const edge = modulus && v.depth[2] < 0 ? -1 : 1;
-  const frontX = edge*(Math.sign(v.depth[0]) || 1), frontY = edge*(Math.sign(v.depth[1]) || 1);
-  const leftX = -Math.sign(v.right[0]) || -1, leftY = -Math.sign(v.right[1]) || -1;
+  const frontX = v.fixedAxes ? -1 : edge*(Math.sign(v.depth[0]) || 1);
+  const frontY = v.fixedAxes ? -1 : edge*(Math.sign(v.depth[1]) || 1);
+  const leftX = v.fixedAxes ? -1 : -Math.sign(v.right[0]) || -1;
+  const leftY = v.fixedAxes ? -1 : -Math.sign(v.right[1]) || -1;
   // With fixed axes, all three edges start at the same world-space
   // corner. Rotation never moves a scale to another side of the box.
   const axes = [
-    { name: complex ? 'Re z' : 'x', point: t => xy(t,v.fixedAxes ? -1 : frontY,floor) },
-    { name: complex ? 'Im z' : 'y', point: t => xy(v.fixedAxes ? -1 : frontX,t,floor) },
+    { name: complex ? 'Re z' : 'x', point: t => xy(t,frontY,floor) },
+    { name: complex ? 'Im z' : 'y', point: t => xy(frontX,t,floor) },
     { name: modulus ? '|f(z)|' : complex ? 'Re f(z)' : 'z',
-      point: t => v.fixedAxes ? xy(-1,-1,t) : xy(leftX,leftY,t) },
+      point: t => xy(leftX,leftY,t) },
   ];
   // In an edge-on view use the longer of two coincident scales. Hit
   // testing and labels must agree about which scale is visible.
@@ -85,7 +87,13 @@ export function sceneAxes(v) {
         v.right[i]*v.right[j]+v.up[i]*v.up[j] > .995*length*other;
     }));
   }
-  return { floor, axes };
+  // With automatic axes the vertical scale may lie on only one front face.
+  const faces = {
+    xy: { point: ([x,y]) => xy(x,y,floor), axes: 'xy' },
+    xz: { point: ([x,,z]) => xy(x,frontY,z), axes: leftY === frontY ? 'xz' : 'x' },
+    yz: { point: ([,y,z]) => xy(frontX,y,z), axes: leftX === frontX ? 'yz' : 'y' },
+  };
+  return { floor, axes, faces };
 }
 
 export function nearestAxis(v, p) {
@@ -106,7 +114,7 @@ export function nearestAxis(v, p) {
 
 function frame(ctx, v, settings, colors, bands) {
   const { xy, radii, centers, logs, scale, dpr, width, height, complex } = v;
-  const { floor, axes } = sceneAxes(v);
+  const { floor, axes, faces } = sceneAxes(v);
   const origin = radii.map((radius,i) => -centers[i]/radius);
   const ticks = radii.map((radius,i) => {
     return axisTicks(centers[i]-radius, centers[i]+radius, Math.max(125,scale*1.15)/radius, logs[i])
@@ -149,7 +157,7 @@ function frame(ctx, v, settings, colors, bands) {
     ctx.fill();
     ctx.globalAlpha = 1;
   }
-  return { ticks, axes, origin };
+  return { ticks, axes, origin, faces };
 }
 
 function drawAxes(ctx, v, settings, colors, { ticks, axes, origin }) {
@@ -321,7 +329,7 @@ export function createSpace(kernel, host, redraw) {
         ctx.resetTransform();
         ctx.drawImage(layer, 0, 0);
       }
-      return v;
+      return { ...v, axes: layout.axes, faces: layout.faces };
     },
     hit(p) { return visible && pickSurface(visible.v, visible.meshes, p); },
     pick(p) {

@@ -323,6 +323,7 @@ function parseRow(text, functionNames, spatial = false, draft = false) {
     }
     function argumentList(token) {
       const vector = token === '{';
+      const solveHint = 'Укажите матрицу A и вектор b, например solve(A, b)';
       if (vector || linearCalls.includes(token)) algebra = true;
       if (complex) throw Error((vector ? 'Векторы доступны' : token + ' доступна') + ' только в 2D и обычном 3D');
       if (!vector) index++;
@@ -334,6 +335,7 @@ function parseRow(text, functionNames, spatial = false, draft = false) {
       while (true) {
         if (!tokens[index] || [';', ')', '}'].includes(tokens[index])) {
           if (vector) throw Error('Укажите элемент вектора, например {f_1, f_2}');
+          if (token === 'solve') throw Error(solveHint);
           throw Error('Укажите аргумент ' + token + ', например ' + token + (fitting ? '(x; -1; 1)' : '(x, 0)'));
         }
         args.push(expression());
@@ -352,6 +354,7 @@ function parseRow(text, functionNames, spatial = false, draft = false) {
         return { args, separators, close: positions[index-1] };
       }
       if (tokens[index++] !== ')') throw Error('Не хватает закрывающей скобки');
+      if (!draft && token === 'solve' && args.length !== 2) throw Error(solveHint);
       if (fitting) {
         if (!draft && args.length !== 3) throw Error('Пример аппроксимации — approx(sin(x); -pi; pi)');
         if (axes.size) throw Error('Границы аппроксимации должны быть числами или параметрами');
@@ -546,8 +549,8 @@ export function draftFormula(text, offsets, names, spatial) {
     else if (expectsOperand()) insert('□', at);
     const call = stack.pop();
     if (call) {
-      const defaults = call.name === 'sum' ? ['□','□','□'] : ['int','approx'].includes(call.name) ? ['□','□'] : [];
-      for (let j = call.count; j < defaults.length; ++j) insert(';' + defaults[j], at);
+      const required = call.name === 'sum' ? 4 : ['int','approx'].includes(call.name) ? 3 : call.name === 'solve' ? 2 : 1;
+      for (let j = call.count+1; j < required; ++j) insert(';□', at);
     }
     previous = ')';
   }
@@ -555,7 +558,7 @@ export function draftFormula(text, offsets, names, spatial) {
     const c = text[i];
     if ('*/^'.includes(c) && expectsOperand()) insert('□', i);
     if (previous === '_' && !/[a-z\d)]/.test(c)) insert('□', i);
-    if (c === '(') stack.push({ name: draft.match(/(sum|int|approx)\s*$/)?.[1], count: 0 });
+    if (c === '(') stack.push({ name: draft.match(/(sum|int|approx|solve)\s*$/)?.[1], count: 0 });
     if (c === '{') stack.push({ vector: true, count: 0 });
     if (c === ')' || c === '}') finish(i);
     if (c === ';' && stack.length) {

@@ -15,7 +15,7 @@ function boxes(target) {
     if (!height || !Number.isFinite(a + b)) continue;
     const pad = Math.max(0, (parseFloat(getComputedStyle(el).fontSize)*.95-height)/2);
     result.push({ a, b, left, top: top-pad, height: height+2*pad, width,
-      hole: el.textContent === '□',
+      hole: el.textContent === '□' || (a === b && el.localName === 'mi'),
       x: pos => left + width * (pos - a) / (b - a || 1) });
   }
   return result;
@@ -47,7 +47,7 @@ export function argumentHint(text, cursor, complex = false) {
   for (let i=0; i<text.length; i++) {
     const ch = text[i];
     if (ch === '(' || ch === '{' || ch === '[') {
-      const match = ch === '(' ? text.slice(0,i).match(/(integral|int|∫|sum|∑|σ|approx|diffn?|d\s*\/\s*d[xyz])\s*$/i) : null;
+      const match = ch === '(' ? text.slice(0,i).match(/(integral|int|∫|sum|∑|σ|approx|solve|diffn?|d\s*\/\s*d[xyz])\s*$/i) : null;
       const name = match?.[1].toLowerCase().replace(/\s/g,'');
       const frame = { name, start:i+1, end:text.length, semi:[], comma:[] };
       stack.push(frame);
@@ -73,7 +73,11 @@ export function argumentHint(text, cursor, complex = false) {
   const expr = ['выражение','Выражение для дифференцирования'];
   const point = ['точка','Точка вычисления производной'];
   let args, example;
-  if (name === 'approx') {
+  if (name === 'solve') {
+    if (complex) return;
+    args = [['A','Невырожденная квадратная матрица коэффициентов'],['b','Вектор правой части системы A·x = b']];
+    example = 'solve({{2, 3}, {4, -1}}; {8, 2})';
+  } else if (name === 'approx') {
     if (complex) return;
     args = [['функция','Функция одной переменной'],['от','Левая граница отрезка'],['до','Правая граница отрезка']];
     example = 'approx(sin(x); -π; π)';

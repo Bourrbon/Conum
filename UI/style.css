@@ -446,10 +446,18 @@ h2 { font-size: 16px; font-weight: 600; letter-spacing: -.25px; }
 .picker.custom::before { background: var(--curve); border: 2px solid var(--surface); }
 .picker:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
 #custom-color { width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
-:is(#line-types, #weights) button { background: var(--hover); flex: 1; height: 35px; border: 1px solid transparent; color: var(--secondary); }
-:is(#line-types, #weights) button:hover { border-color: var(--border); }
-:is(#line-types, #weights) button[aria-pressed=true] { border-color: var(--accent); background: var(--pale); color: var(--curve); }
+:is(#line-types, #weights, .projection-row) button { background: var(--hover); flex: 1; height: 35px; border: 1px solid transparent; color: var(--secondary); }
+:is(#line-types, #weights, .projection-row) button:hover { border-color: var(--border); }
+:is(#line-types, #weights, .projection-row) button[aria-pressed=true] { border-color: var(--accent); background: var(--pale); color: var(--curve); }
 #weights span { display: block; width: 36px; border-radius: 4px; background: currentColor; }
+#projections { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 8px; }
+.projection-heading, .projection-row { display: flex; justify-content: space-between; align-items: center; }
+#projections h2 { margin: 0; }
+#all-projections { color: var(--accent); padding: 6px; font-size: 13px; font-weight: 500; }
+#all-projections:hover:not(:disabled) { background: var(--hover); }
+.projection-row { margin-top: 6px; font-size: 13px; color: var(--secondary); }
+.projection-row div { display: flex; width: 122px; gap: 5px; }
+.projection-row button { font-size: 14px; font-weight: 600; }
 #surface-style { margin-top: 16px; }
 #surface-style label { padding: 0; font-size: 16px; font-weight: 600; }
 #surface-style output { font-size: 14px; font-variant-numeric: tabular-nums; color: var(--secondary); }

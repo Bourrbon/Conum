@@ -154,6 +154,143 @@ async function checkAlgebra(page) {
   await page.locator('#labels').waitFor({state:'hidden'});
 }
 
+async function checkRotation3D(page) {
+  const rows = page.locator('.row');
+  await page.click('#document');
+  const examples = await page.locator('#open ~ button').allTextContents();
+  assert.deepEqual(examples.slice(0,3),['Пример графиков','Поворот вектора','Поворот вектора в 3D']);
+  assert.ok(!examples.includes('Пример со слайдерами'));
+  await page.click('#rotation-3d-demo');
+  assert.equal(await page.getAttribute('[data-mode="3d"]','aria-pressed'),'true');
+  assert.equal(await rows.count(),6);
+  assert.equal(await rows.locator('.pretty mtable.matrix').count(),3);
+  assert.equal(await rows.locator('.color[aria-pressed=true]:visible').count(),5);
+  const slider = rows.first().getByRole('slider');
+  assert.equal(await slider.inputValue(),'1');
+  const result = rows.last().locator('.result');
+  assert.equal(await result.textContent(),'{1.64942428797, 0.994576505535, 3.64557500168}');
+  await slider.press('ArrowLeft');
+  assert.equal(await slider.inputValue(),'0.99');
+  assert.notEqual(await result.textContent(),'{1.64942428797, 0.994576505535, 3.64557500168}');
+  await page.click('#document');
+  await page.click('#demo');
+  assert.equal(await page.getAttribute('[data-mode="2d"]','aria-pressed'),'true');
+  assert.equal(await rows.count(),3);
+  await page.click('.brand');
+  await showKeyboard(page);
+  await page.click('#toggle-linear');
+  await page.locator('#linear-keys').getByText('solve',{exact:true}).click();
+  const hint = page.locator('#argument-hint');
+  await hint.waitFor();
+  assert.equal(await hint.locator('.signature').textContent(),'solve(A; b)');
+  assert.equal(await hint.locator('mark').textContent(),'A');
+  assert.match(await rows.locator(':scope > .error').textContent(),/solve\(A, b\)/);
+  assert.equal(await rows.locator('.pretty').textContent(),'solve(A;b)');
+  const input = rows.locator('.rhs input');
+  await input.fill('solve({{2,3},{4,-1}}; )');
+  await input.press('ArrowLeft');
+  await hint.locator('mark').getByText('b',{exact:true}).waitFor();
+  await input.fill('solve({{2,3},{4,-1}}; {8,2})');
+  assert.equal(await rows.locator('.result').textContent(),'{1, 2}');
+}
+
+async function checkVectorProjections(page) {
+  const rows = page.locator('.row'), row = i => rows.nth(i);
+  const field = i => row(i).locator('.rhs input');
+  const style = i => row(i).locator('.style').click();
+  const buttons = page.locator('[data-projection]:visible');
+  const selected = () => buttons.evaluateAll(items =>
+    items.filter(b => b.getAttribute('aria-pressed') === 'true').map(b => b.dataset.projection));
+  const close = () => page.keyboard.press('Escape');
+  await page.click('.brand');
+  await field(0).fill('v={-3,2}');
+  await field(0).press('Enter');
+  await field(1).fill('u={1,3}');
+  await style(0);
+  assert.deepEqual(await buttons.allTextContents(),['X','Y']);
+  assert.deepEqual(await selected(),[]);
+  await buttons.first().click();
+  await close();
+  await style(1);
+  assert.deepEqual(await selected(),[]);
+  await close();
+  await page.click('#undo');
+  await style(0);
+  assert.deepEqual(await selected(),[]);
+  await close();
+  await page.click('#redo');
+  await style(0);
+  assert.deepEqual(await selected(),['x']);
+  await page.click('#all-projections');
+  assert.deepEqual(await selected(),['x','y']);
+  await close();
+  const png = PNG.sync.read(readFileSync(await download(page,'#png')));
+  const scale = Math.min(png.width/15,png.height/10.5);
+  for (const [x,y] of [[-1.5,0],[0,1]]) {
+    const offset = (Math.floor(png.height/2-y*scale)*png.width + Math.floor(png.width/2+x*scale))*4;
+    assert.ok(png.data[offset+2]-png.data[offset]>100,'projected arrow in PNG');
+  }
+  await page.click('.brand');
+  await page.click('[data-mode="3d"]');
+  await field(0).fill('v={3,-2,3}');
+  await style(0);
+  assert.deepEqual(await buttons.allTextContents(),['X','Y','Z','XY','XZ','YZ']);
+  await page.click('#all-projections');
+  await close();
+  const saved = JSON.parse(readFileSync(await download(page,'#json'),'utf8'));
+  const targets = ['x','y','z','xy','xz','yz'];
+  assert.deepEqual(saved.rows[0].projections,targets);
+  // Use an asymmetric camera so dropping a screen coordinate would fail.
+  const orbit = { yaw:1.04,pitch:.45,zoom:.9,zoomY:1.4,zoomZ:.75,focus:[.5,-1,.3] };
+  saved.orbit = orbit;
+  await page.setInputFiles('#file',{name:'projections.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(saved))});
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem('conum.graph.v1')).orbit.yaw === 1.04);
+  await page.reload();
+  await page.waitForSelector('#labels:visible');
+  async function checkPlacement(fixedAxes) {
+    const samples = await page.locator('#labels').evaluate(async (canvas,{orbit,fixedAxes}) => {
+      const {projection} = await import('surfaces');
+      const {sceneAxes} = await import('space');
+      const v = projection({width:canvas.width,height:canvas.height,dpr:1,fixedAxes},orbit);
+      const {axes,floor} = sceneAxes(v);
+      const ctx = canvas.getContext('2d');
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      return [.5,1].flatMap(fraction => {
+        const [x,y,z] = [3,-2,3].map((n,i) => (fraction*n-v.centers[i])/v.radii[i]);
+        // For this yaw the automatic Y scale sits on the opposite edge.
+        return [axes[0].point(x),axes[1].point(y),axes[2].point(z),
+          v.xy(x,y,floor),v.xy(x,-1,z),v.xy(fixedAxes ? -1 : 1,y,z)].map(([px,py]) => {
+          const hit = ctx.getImageData(px-3,py-3,6,6).data.some((n,i) => i%4===3 && n>100);
+          return {px,py,hit};
+        });
+      });
+    },{orbit,fixedAxes});
+    assert.deepEqual(samples.map(p => p.hit),samples.map(() => true));
+    return samples;
+  }
+  const fixed = await checkPlacement(true);
+  const exported = PNG.sync.read(readFileSync(await download(page,'#png')));
+  for (const {px,py} of fixed.slice(0,3)) {
+    const offset = (Math.floor(py*2)*exported.width + Math.floor(px*2))*4;
+    assert.ok(exported.data[offset+2]-exported.data[offset]>100,'3D projection on the scale in PNG');
+  }
+  await page.click('#settings');
+  await page.uncheck('[data-setting="fixedAxes"]');
+  await close();
+  await checkPlacement(false);
+  await style(0);
+  assert.deepEqual(await selected(),targets);
+  await page.click('#all-projections');
+  assert.deepEqual(await selected(),[]);
+  await buttons.nth(4).click();
+  assert.deepEqual(await selected(),['xz']);
+  await close();
+  await field(0).fill('A={{1,0,0},{0,1,0},{0,0,1}}');
+  await style(0);
+  assert.ok(await page.isHidden('#projections'));
+  await close();
+}
+
 async function checkMigration(browser) {
   const page = await open(browser);
   await page.addInitScript(() => {
@@ -509,10 +646,14 @@ async function checkWorksheet(page, fallback = false) {
   const rows = page.locator('.row'), fields = page.locator('.rhs input');
   const row = i => rows.nth(i);
   const result = i => row(i).locator('.result').innerText();
-  await page.click('#document');
-  await page.click('#parameters');
+  await page.click('.brand');
+  await fields.first().evaluate(input => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData('text/plain','x^2 + y^2 = r^2\nr = 3\na_0 = 6*0.154\ny = a_0x + b\nb = 1\nπr^2');
+    input.dispatchEvent(new ClipboardEvent('paste',{clipboardData,bubbles:true,cancelable:true}));
+  });
   assert.equal(await fields.nth(2).inputValue(), 'a_0 = 6*0.154');
-  assert.equal(await result(2), '= 0.924');
+  assert.equal(await result(2), '0.924');
   assert.equal(await page.locator('.row .color:visible').count(), 2);
   assert.equal(await page.getByRole('slider').count(), 2);
   assert.ok(await bluePixels(page) > 2000, 'circle is drawn');
@@ -524,7 +665,7 @@ async function checkWorksheet(page, fallback = false) {
   const radius = row(1).getByRole('slider');
   await radius.press('ArrowRight');
   assert.equal(await fields.nth(1).inputValue(), 'r = 3.1');
-  assert.equal(await result(5), '= ' + Number((Math.PI*3.1**2).toPrecision(12)));
+  assert.equal(await result(5), String(Number((Math.PI*3.1**2).toPrecision(12))));
   await page.click('#undo');
   assert.equal(await radius.inputValue(), '3');
   await row(0).locator('.color').click();
@@ -569,7 +710,7 @@ async function checkWorksheet(page, fallback = false) {
   await page.reload();
   await page.waitForSelector('.row');
   assert.equal(await radius.getAttribute('step'), '0.25');
-  assert.equal(await result(2), '= 0.924');
+  assert.equal(await result(2), '0.924');
 
   await fields.nth(0).fill('y = kx + c');
   await row(0).getByText('Все', { exact: true }).click();
@@ -587,12 +728,12 @@ async function checkWorksheet(page, fallback = false) {
     clipboardData.setData('text/plain', 'f(x)=ax+b\na_0 = 6*0.154\na = 2\nb = a_0\nf(3)');
     input.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
   });
-  assert.equal(await result(4), '= 6.924');
+  assert.equal(await result(4), '6.924');
   await fields.nth(2).fill('a=b');
   await fields.nth(3).fill('b=a');
   assert.equal(await page.locator('.error:visible').count(), 4);
   await fields.nth(2).fill('a=5');
-  assert.equal(await result(4), '= 20');
+  assert.equal(await result(4), '20');
   await page.setViewportSize({ width: 320, height: 675 });
   assert.equal(await page.locator('.scroll').evaluate(el => el.scrollWidth <= el.clientWidth), true);
   assert.equal(await row(1).locator('.pretty').evaluate(el => el.scrollWidth <= el.clientWidth), true);
@@ -1333,6 +1474,8 @@ async function checkSums(page, fallback = false) {
     await vectors.close();
     const algebra = await open(browser);
     await checkAlgebra(algebra);
+    await checkRotation3D(algebra);
+    await checkVectorProjections(algebra);
     await algebra.close();
     const page = await open(browser);
     await checkPanelWidth(page);

@@ -117,6 +117,7 @@ export function setupKeyboard(resolveField, nextRow, addOperation, isVector) {
   for (const key of ['2×2','3×3','{}','A','B','v','u',...linearCalls,';','Назад']) {
     const button = document.createElement('button');
     button.textContent = key;
+    if (key === 'solve') button.title = 'solve(A; b) — решение системы A·x = b';
     button.onmousedown = e => e.preventDefault();
     button.onclick = () => {
       linear.hidden = true;

@@ -178,7 +178,7 @@ export function createPlot(kernel, readCurves, save) {
         if (labelCanvas.height !== h) labelCanvas.height = h;
         labelContext.resetTransform();
         labelContext.clearRect(0,0,w,h);
-        drawArrows(labelContext,scene,curves);
+        drawArrows(labelContext,scene,curves,settings.labels && colors.background);
       }
       return;
     }
@@ -661,7 +661,7 @@ export function createPlot(kernel, readCurves, save) {
       if (spatial) {
         const curves = readCurves();
         const scene = space.draw(ctx, v, activeOrbit, settings, colors, curves, true);
-        drawArrows(ctx,scene,curves);
+        drawArrows(ctx,scene,curves,settings.labels && colors.background);
         canvas.toBlob(callback);
         return;
       }

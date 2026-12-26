@@ -1,5 +1,7 @@
 import { gridStep } from 'grid';
 
+export const projectionTargets = dimension => dimension === 3 ? ['x','y','z','xy','xz','yz'] : ['x','y'];
+
 function arrow(ctx, style, start, dx, dy, field) {
   const [x,y] = start, length = Math.hypot(dx,dy);
   if (![x,y,length].every(Number.isFinite)) return;
@@ -69,7 +71,91 @@ function spaceSamples(v) {
   return {points, maxLength: Math.min(42,v.scale*.45/n)};
 }
 
-export function drawArrows(ctx,v,curves) {
+// Use the very same edge as the scale ticks. Clip the segment from zero to
+// the component in data coordinates, before projecting it onto the screen.
+function scaleSegment(v, data, name) {
+  const index = name.length === 1 ? 'xyz'.indexOf(name) : -1;
+  const axis = index >= 0 ? v.axes[index] : null;
+  if (axis?.hidden) return;
+  let first = 0, last = 1;
+  for (let i=0; i<3; i++) {
+    if (!name.includes('xyz'[i])) continue;
+    const center = v.centers[i], radius = v.radii[i];
+    if (data[i] === 0) {
+      if (Math.abs(center) > radius) return;
+      continue;
+    }
+    const low = (center-radius)/data[i], high = (center+radius)/data[i];
+    first = Math.max(first,Math.min(low,high));
+    last = Math.min(last,Math.max(low,high));
+  }
+  if (first > last) return;
+  function point(t) {
+    const position = i => (t*data[i]-v.centers[i])/v.radii[i];
+    if (axis) return axis.point(position(index));
+    return v.faces[name].point([position(0),position(1),position(2)]);
+  }
+  return { start:point(first), end:point(last), clipped:last < 1 };
+}
+
+function drawProjections(ctx, v, item, origin, delta, labelBackground, labels) {
+  const [ox,oy] = origin;
+  const [dx,dy] = delta(item.data);
+  const tip = [ox+dx,oy+dy];
+  const points = new Map();
+  for (const target of projectionTargets(item.data.length)) {
+    if (!item.projections.includes(target)) continue;
+    const segment = v.xy ? scaleSegment(v,item.data,target) :
+      { start:origin, end:target === 'x' ? [tip[0],oy] : [ox,tip[1]] };
+    if (segment) points.set(target,segment);
+  }
+  const guide = ([x,y],[x2,y2]) => {
+    if (![x,y,x2,y2].every(Number.isFinite) || Math.hypot(x2-x,y2-y) < 1) return;
+    ctx.moveTo(x,y);
+    ctx.lineTo(x2,y2);
+  };
+  ctx.globalAlpha = .62;
+  ctx.strokeStyle = item.color;
+  ctx.lineWidth = Math.max(1,item.width*.42);
+  ctx.setLineDash([4,5]);
+  ctx.beginPath();
+  for (const [name,{end,clipped}] of points) {
+    if (clipped) continue;
+    let connected = false;
+    for (const [plane,face] of points) {
+      if (name.length === 1 && !face.clipped && v.faces?.[plane]?.axes.includes(name)) {
+        guide(end,face.end);
+        connected = true;
+      }
+    }
+    if (!connected) guide(end,tip);
+  }
+  ctx.stroke();
+  const style = { color:item.color, lineType:'solid', width:Math.max(1.4,item.width*.7) };
+  for (const [name,{start,end,clipped}] of points) {
+    const dx = end[0]-start[0], dy = end[1]-start[1];
+    const length = Math.hypot(dx,dy);
+    if (!Number.isFinite(length) || (!v.xy && Math.hypot(end[0]-tip[0],end[1]-tip[1]) < 1)) continue;
+    ctx.globalAlpha = name.length === 1 ? .9 : .72;
+    if (clipped) {
+      // The true tip lies beyond the scale. Do not mark the boundary as its value.
+      ctx.setLineDash([]);
+      ctx.lineWidth = style.width;
+      ctx.beginPath();
+      guide(start,end);
+      ctx.stroke();
+      continue;
+    }
+    arrow(ctx,style,start,dx,dy,false);
+    if (labelBackground && name.length === 2 && length > 14) {
+      const x = end[0]+16*dx/length, y = end[1]+16*dy/length;
+      if (!labels.some(p => Math.abs(x-p.x)<23 && Math.abs(y-p.y)<15))
+        labels.push({ x,y,name,color:item.color });
+    }
+  }
+}
+
+export function drawArrows(ctx,v,curves,labelBackground) {
   const items = curves.filter(c => c.data);
   if (!items.length || v.logX || v.logY || v.logs?.some(Boolean)) return;
   ctx.save();
@@ -86,10 +172,27 @@ export function drawArrows(ctx,v,curves) {
     samples ??= v.xy ? spaceSamples(v) : planeSamples(v);
     field(ctx,item,samples.points,delta,samples.maxLength);
   }
+  const labels = [];
+  for (const item of items) if (!item.matrix && item.projections?.length)
+    drawProjections(ctx,v,item,origin,delta,labelBackground,labels);
   ctx.globalAlpha = 1;
   for (const item of items) if (!item.matrix) {
     const [dx,dy] = delta(item.data);
     arrow(ctx,item,origin,dx,dy,false);
+  }
+  if (labels.length) {
+    ctx.setLineDash([]);
+    ctx.font = '600 12px "Segoe UI", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = labelBackground;
+    for (const {x,y,name,color} of labels) {
+      ctx.fillStyle = color;
+      ctx.strokeText(name.toUpperCase(),x,y);
+      ctx.fillText(name.toUpperCase(),x,y);
+    }
   }
   ctx.restore();
 }

@@ -3,6 +3,7 @@ import { createKernel } from 'wasm';
 import { formatComplex } from 'grid';
 import { icon, hydrateIcons } from 'icons';
 import { createPlot, initialCamera, sectionNames } from 'plot';
+import { projectionTargets } from 'arrows';
 import { setupKeyboard } from 'keyboard';
 import { setupPanel } from 'panel';
 import { setupReorder } from 'reorder';
@@ -58,7 +59,7 @@ function activeCurves() {
     const result = programs.get(row);
     if (state.mode !== '2d' && !state.section && result?.code && row.transparency === 100) continue;
     if (row.visible && (result?.code || result?.interval || result?.drawable)) curves.push({
-      data: result.data, matrix: result.kind === 'matrix',
+      data: result.data, matrix: result.kind === 'matrix', projections: row.projections,
       interval: result.interval,
       opacity: (100 - (row.transparency ?? 0)) / 100,
       color: curveColor(row.color), width: row.width, lineType: row.lineType,
@@ -152,7 +153,7 @@ function showMenu(trigger, el, side = 'below') {
   const same = menu?.trigger === trigger;
   closeMenu();
   if (same) return;
-  menu = { el, trigger };
+  menu = { el, trigger, scrollTop: $('.scroll').scrollTop };
   trigger.setAttribute('aria-expanded', true);
   el.hidden = false;
   const rect = trigger.getBoundingClientRect();
@@ -173,7 +174,10 @@ document.addEventListener('pointerdown', e => {
   if (menu && !menu.el.contains(e.target) && !menu.trigger.contains(e.target)) closeMenu();
 });
 window.addEventListener('resize', closeMenu);
-$('.scroll').addEventListener('scroll', closeMenu);
+$('.scroll').addEventListener('scroll', e => {
+  // A scroll that revealed the trigger may be delivered after the menu opened.
+  if (menu && menu.scrollTop !== e.currentTarget.scrollTop) closeMenu();
+});
 $('#document').onclick = e => showMenu(e.currentTarget, $('#doc-menu'));
 $('#settings').onclick = e => showMenu(e.currentTarget, $('#plot-settings'), 'left');
 
@@ -225,15 +229,34 @@ $('#new').onclick = () => {
   rows.querySelector('input').focus();
 };
 $('#demo').onclick = () => { remember(); load(project(true)); };
+function rotationDemo(next) {
+  next.rows[0].slider = { min: -3.14, max: 3.14, step: .01 };
+  remember();
+  keyboard.hide();
+  load(next);
+  $('.scroll').scrollTop = 0;
+}
 $('#rotation-demo').onclick = () => {
   const next = project();
   next.title = 'Поворот вектора';
   next.rows = ['t = 1.5', 'A = {{cos(t), -sin(t)}, {sin(t), cos(t)}}',
     'v = {3, 2}', 'w = A*v', 'norm(v)', 'norm(w)'].map((source,i) => makeRow(Math.max(0,i-1),source));
-  next.rows[0].slider = { min: -3.14, max: 3.14, step: .01 };
-  remember();
-  keyboard.hide();
-  load(next);
+  rotationDemo(next);
+};
+$('#rotation-3d-demo').onclick = () => {
+  const next = project();
+  next.mode = '3d';
+  next.title = 'Поворот вектора в 3D';
+  next.orbit = { ...next.orbit, yaw: 1.15, pitch: .32, zoom: .7 };
+  next.rows = [
+    makeRow(0, 't = 1'),
+    makeRow(1, 'v = {3, 2, 2}'),
+    makeRow(5, 'A = {{1, 0, 0}, {0, cos(t), -sin(t)}, {0, sin(t), cos(t)}}'),
+    makeRow(0, 'B = {{cos(t), 0, sin(t)}, {0, 1, 0}, {-sin(t), 0, cos(t)}}'),
+    makeRow(1, 'C = {{cos(t), -sin(t), 0}, {sin(t), cos(t), 0}, {0, 0, 1}}'),
+    makeRow(2, 'w = A*B*C*v'),
+  ];
+  rotationDemo(next);
 };
 $('#waves').onclick = () => {
   const next = project();
@@ -288,13 +311,6 @@ $('#fourier').onclick = () => {
   keyboard.hide();
   $('.scroll').scrollTop = 0;
 };
-$('#parameters').onclick = () => {
-  const next = project();
-  next.rows = ['x^2 + y^2 = r^2', 'r = 3', 'a_0 = 6*0.154', 'y = a_0x + b', 'b = 1', 'πr^2']
-    .map((source, i) => makeRow(i, source));
-  remember();
-  load(next);
-};
 $('#open').onclick = () => { closeMenu(); $('#file').click(); };
 $('#file').onchange = async e => {
   const file = e.target.files[0];
@@ -334,10 +350,34 @@ function showStyle(row, el) {
   $('#arrow-style').hidden = !result.drawable;
   $('#arrow-style span').textContent = field ? 'Показывать поле' : 'Показывать стрелку';
   const visible = $('#arrow-visible');
+  const targets = result.drawable && !field ? projectionTargets(result.size) : [];
+  const axes = $('#projection-axes'), planes = $('#projection-planes'), all = $('#all-projections');
+  $('#projections').hidden = !targets.length;
+  planes.parentElement.hidden = result.size !== 3;
+  axes.replaceChildren();
+  planes.replaceChildren();
+  const projectionButtons = targets.map(target => {
+    const button = document.createElement('button');
+    button.textContent = target.toUpperCase();
+    button.dataset.projection = target;
+    button.title = (target.length === 1 ? 'Проекция на ось ' : 'Проекция на плоскость ') + button.textContent;
+    button.onclick = () => {
+      const selected = row.projections ?? [];
+      change('projections', selected.includes(target) ? selected.filter(t => t !== target) : [...selected,target]);
+    };
+    (target.length === 1 ? axes : planes).append(button);
+    return button;
+  });
+  const allSelected = () => targets.every(target => row.projections?.includes(target));
+  all.onclick = () => {
+    const other = (row.projections ?? []).filter(target => !targets.includes(target));
+    change('projections', allSelected() ? other : [...other,...targets]);
+  };
   visible.checked = row.visible;
   visible.onchange = () => {
     remember();
     row.visible = visible.checked;
+    sync();
     refresh();
   };
   $('#phase-style').hidden = !complex;
@@ -379,6 +419,12 @@ function showStyle(row, el) {
   types.replaceChildren();
   const choices = [];
   function sync() {
+    all.textContent = allSelected() ? 'Снять все' : 'Все';
+    all.disabled = !row.visible;
+    for (const button of projectionButtons) {
+      button.disabled = !row.visible;
+      button.setAttribute('aria-pressed', row.projections?.includes(button.dataset.projection) ?? false);
+    }
     phase.checked = complex && row[key] !== false;
     colorIndicator(el, phase.checked);
     popup.querySelector('.swatches').hidden = phase.checked;
@@ -509,7 +555,8 @@ function update(row, el, result) {
   el.classList.toggle('muted', plotRow && !row.visible);
   const style = el.querySelector('.style');
   color.hidden = style.hidden = !plotRow;
-  style.title = result.drawable ? 'Видимость, цвет и толщина стрелок' :
+  style.title = result.drawable && result.kind === 'vector' ? 'Цвет, толщина и проекции вектора' :
+    result.drawable ? 'Видимость, цвет и толщина стрелок' :
     state.mode !== '2d' && !state.section && result.code ? 'Цвет, прозрачность и сетка поверхности' : 'Цвет, тип и толщина линии';
   colorIndicator(el, state.mode === 'complex' && !state.section && !!result.code && row[colorSetting()] !== false);
   color.setAttribute('aria-pressed', row.visible);

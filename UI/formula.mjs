@@ -80,8 +80,12 @@ function content({ token, left, arg, second, separator, args, separators, binder
   if (args) {
     if (token === '{' && args.every(item => item.token === '{'))
       return matrixTable(args.map(item => item.args.map(cell => render(cell))),at,close);
-    const list = row(render(args[0]));
-    args.slice(1).forEach((item, i) => list.append(mark(op(';'), separators[i]), render(item)));
+    const list = row();
+    args.forEach((item,i) => {
+      if (i) list.append(mark(op(';'), separators[i-1]));
+      const label = token === 'solve' && item.token === '□' && ['A','b'][i];
+      list.append(label ? identifier(label,item.at) : render(item));
+    });
     if (token === '{') {
       list.classList.add('terms');
       return fence(list, '{', '}', at, close);
