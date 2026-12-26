@@ -149,12 +149,13 @@ const pattern = new RegExp(
 const numeric = part => /^[\d.]/.test(part);
 
 const complexPattern = new RegExp('conjugate|conj|overline|arg|re|im|' + pattern.source, 'g');
+export const tokenLimit = 240;
 function tokenize(source, positions, offset = 0, draft = false, complex = false) {
   const tokens = [];
   for (const match of source.matchAll(complex ? complexPattern : pattern)) {
     const part = match[0];
     if (!part.trim()) continue;
-    if (tokens.length >= 240) throw Error('Выражение слишком длинное');
+    if (tokens.length >= tokenLimit) throw Error('Выражение слишком длинное');
     if (numeric(part)) {
       if (!Number.isFinite(+part) || numeric(tokens.at(-1)))
         throw Error('Проверьте запись числа');
@@ -532,6 +533,22 @@ function parseRow(text, functionNames, spatial = false, draft = false) {
     return { ...base, kind: 'implicit', root: field };
   }
   return { ...base, kind: 'implicit', root: { op: binary['-'], left, arg: root } };
+}
+
+// Parse cells separately so a decimal comma never creates an extra column.
+export function matrixEntry(source, spatial) {
+  const value = source.trim() || '0';
+  const text = normalize(value);
+  if (text.includes('=') || parseRow(text, new Map(), spatial).kind !== 'value')
+    throw Error('Введите число, параметр или числовое выражение');
+  return value.includes(',') ? text : value;
+}
+
+// The surrounding expression may still be unfinished when a template is inserted.
+export function checkExpressionSize(source) {
+  const text = normalize(source);
+  if (source.length > 512 || text.length > 512) throw Error('В одной строке может быть до 512 символов');
+  for (const side of text.split('=')) tokenize(side);
 }
 
 // A draft is used only for display. Missing operands and brackets occupy
@@ -1004,6 +1021,7 @@ function foldArrays(root, bindings, options, evaluate, timings) {
     if (node.arg?.data && !node.left) {
       if (node.positive) return node.arg;
       if (node.op === 7) return linearOperation('*',-1,node.arg.data);
+      if (node.op === functions.exp) return linearOperation('exp',node.arg.data);
       if (node.op === functions.abs) return linearOperation('norm',node.arg.data);
     }
     return node;

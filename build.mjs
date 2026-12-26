@@ -23,6 +23,7 @@ const modules = {
   project: 'UI/project.mjs',
   icons: 'UI/icons.mjs',
   keyboard: 'UI/keyboard.mjs',
+  matrix: 'UI/matrix.mjs',
   panel: 'UI/panel.mjs',
   reorder: 'UI/reorder.mjs',
   sliders: 'UI/sliders.mjs',

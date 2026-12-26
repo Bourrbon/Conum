@@ -5,6 +5,7 @@ import { icon, hydrateIcons } from 'icons';
 import { createPlot, initialCamera, sectionNames } from 'plot';
 import { projectionTargets } from 'arrows';
 import { setupKeyboard } from 'keyboard';
+import { openMatrix } from 'matrix';
 import { setupPanel } from 'panel';
 import { setupReorder } from 'reorder';
 import { setupSliders } from 'sliders';
@@ -810,6 +811,20 @@ function addOperation(id) {
   const approx = id === 'add-approx';
   const integral = id === 'add-integral', sum = id === 'add-sum', higher = id === 'add-higher';
   const active = lastInput?.isConnected ? lastInput : null;
+  if (id === 'create-matrix') {
+    const input = active ?? [...rows.querySelectorAll('.rhs input')].find(field => !field.value);
+    if (!input && !fits([''])) return;
+    openMatrix(dialog, input, state.mode === '3d', (text, start, end) => {
+      modal.close();
+      if (!input) return insertRows(state.rows.length, [text]);
+      lastEdit = null;
+      input.focus();
+      input.setRangeText(text, start, end, 'end');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      lastEdit = null;
+    });
+    return;
+  }
   const row = active && state.rows[[...rows.children].indexOf(active.closest('.row'))];
   const result = row && programs.get(row);
   const selection = active?.value.slice(active.selectionStart, active.selectionEnd);

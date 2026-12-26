@@ -154,6 +154,84 @@ async function checkAlgebra(page) {
   await page.locator('#labels').waitFor({state:'hidden'});
 }
 
+async function checkMatrixBuilder(page) {
+  await page.click('.brand');
+  await showKeyboard(page);
+  const input = page.locator('.rhs input').first();
+  const fields = page.locator('#matrix-grid input');
+  const openBuilder = async () => {
+    await page.click('#toggle-linear');
+    await page.click('#create-matrix');
+  };
+  await input.fill('B = 7');
+  await input.press('Shift+ArrowLeft');
+  await openBuilder();
+  assert.equal(await page.textContent('#modal-heading'), 'Матрица B3×5');
+  assert.equal(await fields.count(), 15);
+  await fields.first().fill('0,5');
+  await fields.first().press('ArrowDown');
+  assert.ok(await fields.nth(5).evaluate(el => el === document.activeElement));
+  await fields.nth(5).fill('-2');
+  await fields.last().fill('9');
+  await page.selectOption('#matrix-columns','2');
+  await page.selectOption('#matrix-rows','2');
+  assert.equal(await fields.nth(2).inputValue(), '-2');
+  await page.selectOption('#matrix-rows','3');
+  await page.selectOption('#matrix-columns','5');
+  assert.equal(await fields.last().inputValue(), '9');
+  await fields.nth(1).fill('1+');
+  await page.click('#matrix-form button');
+  assert.match(await page.textContent('#matrix-error'), /Строка 1, столбец 2/);
+  assert.equal(await input.inputValue(), 'B = 7');
+  await fields.nth(1).fill('sqrt(4)');
+  await page.click('#matrix-form button');
+  assert.equal(await input.inputValue(), 'B = {{0.5,sqrt(4),0,0,0},{-2,0,0,0,0},{0,0,0,0,9}}');
+  assert.equal(await page.locator('.pretty mtd').count(), 15);
+  assert.equal(await input.getAttribute('aria-invalid'), 'false');
+  await page.click('#undo');
+  assert.equal(await input.inputValue(), 'B = 7');
+  await page.setViewportSize({width:360,height:740});
+  await input.fill('det()');
+  await input.press('ArrowLeft');
+  await openBuilder();
+  await page.selectOption('#matrix-rows','10');
+  await page.selectOption('#matrix-columns','10');
+  assert.ok(await page.locator('.matrix-scroll').evaluate(el => el.scrollWidth > el.clientWidth));
+  await fields.first().fill('1+'.repeat(10)+'1');
+  await page.click('#matrix-form button');
+  assert.match(await page.textContent('#matrix-error'), /слишком длинное/);
+  await page.selectOption('#matrix-rows','1');
+  await page.selectOption('#matrix-columns','1');
+  await fields.first().fill('3');
+  await fields.first().press('Enter');
+  assert.equal(await input.inputValue(), 'det({{3}})');
+  assert.equal(await page.textContent('.result'), '3');
+  await openBuilder();
+  await page.keyboard.press('Escape');
+  assert.equal(await input.inputValue(), 'det({{3}})');
+}
+
+async function checkMatrixExponential(page) {
+  await page.click('.brand');
+  await showKeyboard(page);
+  const field = i => page.locator('.rhs input').nth(i);
+  const result = i => page.locator('.result').nth(i).getAttribute('data-value');
+  await field(0).fill('A = {{0,1},{0,0}}');
+  await field(0).press('Enter');
+  await field(1).fill('A');
+  await field(1).selectText();
+  await page.click('#toggle-linear');
+  await page.locator('#linear-keys').getByText('exp',{exact:true}).click();
+  assert.equal(await field(1).inputValue(),'exp(A)');
+  assert.equal(await result(1),'{{1, 1}, {0, 1}}');
+  await field(1).fill('2^A');
+  assert.equal(await result(1),'{{1, 0.69314718056}, {0, 1}}');
+  await field(0).fill('A = {{0,2},{0,0}}');
+  assert.equal(await result(1),'{{1, 1.38629436112}, {0, 1}}');
+  await field(1).fill('0^A');
+  await page.getByText(/основание должно быть положительным/).waitFor();
+}
+
 async function checkRotation3D(page) {
   const rows = page.locator('.row');
   await page.click('#document');
@@ -1477,6 +1555,10 @@ async function checkSums(page, fallback = false) {
     await checkRotation3D(algebra);
     await checkVectorProjections(algebra);
     await algebra.close();
+    const matrix = await open(browser);
+    await checkMatrixExponential(matrix);
+    await checkMatrixBuilder(matrix);
+    await matrix.close();
     const page = await open(browser);
     await checkPanelWidth(page);
     await checkDrawing(page);

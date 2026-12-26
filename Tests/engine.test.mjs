@@ -269,6 +269,49 @@ test('matrix arithmetic, inverse, determinant, rank, transpose and linear system
   near(area.value,-9);
 });
 
+test('matrix exponential and positive scalar powers compose with ordinary algebra', () => {
+  const [exp, power, rotated, inverse, square, jordan, half, one] = solve(
+    'R=exp(t*A)', 'e^(t*A)', 'R*{3,2}', 'exp(-t*A)*R', 'A^2',
+    'b^{{1,1},{0,1}}', '(1/2)^{{-1,0},{0,3}}', '1^A',
+    'A={{0,-1},{1,0}}', 't=pi/2', 'b=2');
+  assert.equal(exp.kind, 'matrix');
+  assert.deepEqual(exp.data,power.data);
+  near(rotated.data[0],-2);
+  near(rotated.data[1],3);
+  inverse.data.forEach((row,i) => row.forEach((v,j) => near(v,Number(i===j))));
+  assert.deepEqual(square.data,[[-1,0],[0,-1]]);
+  near(jordan.data[0][0],2);
+  near(jordan.data[0][1],2*Math.LN2);
+  near(half.data[0][0],2);
+  near(half.data[1][1],.125);
+  assert.deepEqual(one.data,[[1,0],[0,1]]);
+  const [nil,zero,area] = spatial('exp(A)','exp(0*A)','det(exp(A))','A={{0,2,0},{0,0,3},{0,0,0}}');
+  assert.deepEqual(nil.data,[[1,2,3],[0,1,3],[0,0,1]]);
+  assert.deepEqual(zero.data,[[1,0,0],[0,1,0],[0,0,1]]);
+  near(area.value,1);
+  near(value('exp(1)'),Math.E);
+  near(value('trace(exp({{1}}))'),Math.E);
+});
+
+test('matrix Taylor scaling handles large rotations, decay and very different magnitudes', () => {
+  const [rotation, decay, mixed, triangular] = solve('exp({{0,-1000},{1000,0}})',
+    'exp({{700,0},{0,-700}})', 'exp({{-1e20,0},{0,1}})', 'exp({{1,1e20},{0,1}})');
+  near(rotation.data[0][0],Math.cos(1000));
+  near(rotation.data[1][0],Math.sin(1000));
+  near(decay.data[0][0]/Math.exp(700),1);
+  near(decay.data[1][1]/Math.exp(-700),1);
+  assert.equal(mixed.data[0][0],0);
+  near(mixed.data[1][1],Math.E);
+  near(triangular.data[0][1]/1e20,Math.E);
+});
+
+test('matrix exponential rejects invalid dimensions, bases and overflow', () => {
+  for (const bad of ['exp({1,2})','exp({{1,2}})','2^{{1,2}}','e^{1,2}'])
+    assert.match(solve(bad)[0].error,/квадратная матрица/);
+  for (const base of ['0','(-2)']) assert.match(solve(base+'^{{1}}')[0].error,/положительным/);
+  assert.match(solve('exp({{1000}})')[0].error,/диапазона/);
+});
+
 test('linear algebra rejects inconsistent shapes and singular or undefined operations', () => {
   for (const bad of ['{{1,2},{3}}', 'det({1,2})', 'det({{1,2}})', 'inv(A)', 'solve(A,v)',
     'cross(v,v)','dot(v,{1})','unit({0,0})','v+2','v/0','v+{1}', 'A*v+1','A^0.5',

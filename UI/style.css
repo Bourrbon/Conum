@@ -349,6 +349,7 @@ h1 { font-size: 18px; font-weight: 600; letter-spacing: -.3px; }
 #linear-keys { display: grid; grid-column: 1 / -1; grid-template-columns: repeat(3,minmax(0,1fr)); gap: inherit; }
 #linear-keys button { font: 16px var(--math); }
 #linear-keys button:nth-child(-n+4), #linear-keys button:last-child { background: var(--function-key); }
+#keys #create-matrix { color: var(--accent); font: italic 19px var(--math); }
 #trig-keys { display: grid; grid-column: 1 / -1; grid-template-columns: repeat(4, minmax(0,1fr)); gap: inherit; }
 #trig-keys button:nth-child(4n+2), #trig-keys button:nth-child(4n) { background: var(--function-key); }
 #keys #add-integral { font-size: 24px; }
@@ -466,6 +467,28 @@ dialog { width: 410px; padding: 22px; }
 dialog::backdrop { background: var(--backdrop); }
 .modal-head { display: flex; align-items: center; justify-content: space-between; margin: -4px -6px 15px 0; }
 .modal-head h2 { font-size: 20px; }
+#modal:has(#matrix-form:not([hidden])) { width: fit-content; min-width: min(320px, 94vw); padding: 18px; }
+#modal:has(#matrix-form:not([hidden])) h2 { flex: 1; text-align: center; padding-left: 30px; margin: 8px 0; }
+#modal-heading sub { font: 16px var(--math); margin-left: 2px; }
+.matrix-scroll { max-width: min(700px, 100vw - 60px); max-height: 48dvh; overflow: auto; scrollbar-width: thin; }
+#matrix-grid {
+  display: grid; width: max-content; margin: 2px auto 5px; padding: 2px 12px 5px;
+  grid-template-columns: repeat(var(--columns), clamp(42px, 13vw, 68px)); gap: 3px clamp(4px, 1.5vw, 10px);
+  border-inline: 2px solid var(--text); border-radius: 12px;
+}
+#matrix-grid input {
+  width: 100%; min-width: 0; height: 34px; background: transparent; padding: 2px;
+  text-align: center; font: 20px var(--math); border: 0; border-radius: 0; border-bottom: 1px solid var(--tool);
+}
+#matrix-grid input::placeholder { color: var(--muted); opacity: 1; }
+#matrix-grid input:focus { background: var(--pale); outline: none; box-shadow: inset 0 -2px var(--accent); border-color: var(--accent); }
+.matrix-size { display: flex; justify-content: center; align-items: center; gap: 8px; margin: 14px 0 18px; }
+.matrix-size select {
+  background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
+  padding: 0 6px; height: 35px; min-width: 58px; cursor: pointer; font-size: 16px;
+}
+#matrix-error:not(:empty) { max-width: 360px; color: var(--danger); font-size: 14px; margin: 0 auto 14px; }
+#matrix-form .primary { display: flex; margin: auto; }
 #rename-form input { width: 100%; padding: 10px; background: var(--plot-bg); border: 1px solid var(--border); border-radius: 8px; }
 #rename-form .primary { margin: 18px 0 0 auto; display: flex; }
 #downloads button { color: var(--muted); font-size: 13px; border: 1px solid var(--line); margin-top: 10px; padding: 16px; }

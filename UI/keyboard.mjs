@@ -114,14 +114,21 @@ export function setupKeyboard(resolveField, nextRow, addOperation, isVector) {
   const linear = document.createElement('div');
   linear.id = 'linear-keys';
   linear.hidden = true;
-  for (const key of ['2×2','3×3','{}','A','B','v','u',...linearCalls,';','Назад']) {
+  for (const key of ['2×2','3×3','m×n','{}','A','B','v','u',...linearCalls,'exp',';','Назад']) {
     const button = document.createElement('button');
     button.textContent = key;
+    if (key === 'm×n') {
+      button.id = 'create-matrix';
+      button.title = 'Создать матрицу произвольного размера';
+      button.setAttribute('aria-haspopup', 'dialog');
+    }
     if (key === 'solve') button.title = 'solve(A; b) — решение системы A·x = b';
+    if (key === 'exp') button.title = 'exp(A) — матричная экспонента';
     button.onmousedown = e => e.preventDefault();
     button.onclick = () => {
       linear.hidden = true;
-      if (key !== 'Назад') press(key,linearCalls.includes(key));
+      if (key === 'm×n') addOperation(button.id);
+      else if (key !== 'Назад') press(key, key === 'exp' || linearCalls.includes(key));
     };
     linear.append(button);
   }

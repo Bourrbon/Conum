@@ -26,6 +26,47 @@ function multiply(a,b) {
   return vector(a) ? product(a) : a.map(product);
 }
 
+// exp(A) = exp(A / 2^s)^(2^s). With ||X||∞ <= 1/2, the Taylor
+// remainder after degree 16 is bounded by exp(1/2) / (2^17 * 17!).
+function exponential(a) {
+  requireShape(matrix(a) && a.length === a[0].length, 'Для экспоненты нужна квадратная матрица');
+  const norm = Math.max(...a.map(row => row.reduce((sum,x) => sum + Math.abs(x), 0)));
+  if (!Number.isFinite(norm)) throw Error('Матрица выходит за пределы числового диапазона');
+  if (norm === 0) return identity(a.length);
+  const s = Math.max(0, Math.ceil(Math.log2(norm)) + 1);
+  const x = multiply(2 ** -s, a);
+  // Accumulate the nonconstant terms before adding I to retain small increments.
+  let term = x, sum = x;
+  for (let k=2; k<=16; k++) {
+    term = map(multiply(term, x), v => v/k);
+    if (term.every(row => row.every(v => v === 0))) break;
+    sum = map(sum, (v,i,j) => v + term[i][j]);
+  }
+  let result = map(sum, (v,i,j) => i === j ? 1 + v : v);
+  // Keep the diagonal increments separately when 1 + d may round to 1.
+  // For a diagonal near zero, use the ordinary product to avoid cancellation.
+  const delta = sum.map((row,i) => row[i]);
+  for (let step=0; step<s; step++) {
+    const square = multiply(result, result);
+    for (let i=0; i<a.length; i++) {
+      const d = delta[i];
+      if (Math.abs(d) < .5) {
+        let next = d * (2 + d);
+        for (let j=0; j<a.length; j++) if (i !== j) next += result[i][j] * result[j][i];
+        if (Math.abs(next) < .5) {
+          delta[i] = next;
+          square[i][i] = 1 + next;
+          continue;
+        }
+      }
+      delta[i] = square[i][i] - 1;
+    }
+    result = square;
+    if (!result.every(row => row.every(Number.isFinite))) throw Error('Результат выходит за пределы числового диапазона');
+  }
+  return result;
+}
+
 // Gaussian elimination with partial pivoting. Keep all right-hand sides
 // together for the inverse, and skip dependent columns for rectangular rank.
 function eliminate(a, op, rhs) {
@@ -69,6 +110,11 @@ function eliminate(a, op, rhs) {
 }
 
 function calculate(op,a,b) {
+  if (op === 'exp') return exponential(a);
+  if (op === '^' && typeof a === 'number' && Array.isArray(b)) {
+    requireShape(a > 0, 'Для матричной степени основание должно быть положительным');
+    return exponential(multiply(Math.log(a), b));
+  }
   if (op === '+' || op === '-') {
     requireShape(Array.isArray(a) && Array.isArray(b) && matrix(a) === matrix(b) &&
       a.length === b.length && (!matrix(a) || a[0].length === b[0].length));
@@ -116,7 +162,7 @@ function calculate(op,a,b) {
 }
 
 export function linearOperation(op,...args) {
-  const expected = ['norm','unit','transpose','rank','trace','det','inv'].includes(op) ? 1 : 2;
+  const expected = ['exp','norm','unit','transpose','rank','trace','det','inv'].includes(op) ? 1 : 2;
   if (args.length !== expected) throw Error('Для ' + op + (expected === 1 ? ' нужен один аргумент' : ' нужны два аргумента'));
   const result = calculate(op,...args);
   if (Array.isArray(result)) {
