@@ -1,4 +1,5 @@
 import { linearCalls, linearOperation, matrix } from './linear.mjs';
+import { equationInfo, leibniz, leibnizNode, settingsFor, solveEquation, stateOp } from './differential.mjs';
 
 // Stack instructions shared with Engine/program.hpp. Each occupies two f64 slots.
 const binary = { '+': 2, '-': 3, '*': 4, '/': 5, '^': 6 };
@@ -95,7 +96,7 @@ function separators(text) {
   }
   // Keep comma separators in unfinished calls for the live formula editor.
   for (const pending of stack) for (const j of pending ?? []) chars[j] = ';';
-  return chars.join('').replaceAll(',', '.');
+  return chars.join('').replace(/(x\s*),(?=\s*t\s*\))/g,'$1;').replaceAll(',', '.');
 }
 
 const aliases = { '−':'-', '–':'-', '—':'-', '·':'*', '⋅':'*', '×':'*', '÷':'/', '**':'^',
@@ -130,6 +131,15 @@ function isParameter(name) {
   return identifier.test(name) && !['x','y','e'].includes(name);
 }
 
+// A numeric condition edits its own value. Other expressions keep their
+// source text and expose a separate multiplier to the slider.
+export function conditionNumber(source) {
+  const text = normalize(source);
+  if (!literal.test(text)) return;
+  const value = Number(text.replaceAll(/\s/g,''));
+  if (Number.isFinite(value)) return value;
+}
+
 function header(text, spatial) {
   const match = text.match(functionHead);
   if (!match || !isParameter(match[1]) || (spatial && match[1] === 'z')) return;
@@ -149,17 +159,18 @@ const pattern = new RegExp(
 const numeric = part => /^[\d.]/.test(part);
 
 const complexPattern = new RegExp('conjugate|conj|overline|arg|re|im|' + pattern.source, 'g');
+const equationPattern = new RegExp(leibniz.source + '|' + pattern.source, 'g');
 export const tokenLimit = 240;
-function tokenize(source, positions, offset = 0, draft = false, complex = false) {
+function tokenize(source, positions, offset = 0, draft = false, complex = false, equation = false) {
   const tokens = [];
-  for (const match of source.matchAll(complex ? complexPattern : pattern)) {
+  for (const match of source.matchAll(equation ? equationPattern : complex ? complexPattern : pattern)) {
     const part = match[0];
     if (!part.trim()) continue;
     if (tokens.length >= tokenLimit) throw Error('Выражение слишком длинное');
     if (numeric(part)) {
       if (!Number.isFinite(+part) || numeric(tokens.at(-1)))
         throw Error('Проверьте запись числа');
-    } else if (!"+-*/^(){};'|!".includes(part) && !/^[a-z]/.test(part) && !(draft && part === '□')) {
+    } else if (!"+-*/^(){};'|!".includes(part) && !/^[a-z∂]/.test(part) && !(draft && part === '□')) {
       throw Error('Лишний символ «' + part + '»');
     }
     tokens.push(part);
@@ -176,7 +187,7 @@ export function mentionsVariable(body, name, complex) {
   return false;
 }
 
-function parseRow(text, functionNames, spatial = false, draft = false) {
+function parseRow(text, functionNames, spatial = false, draft = false, equation, fieldAxis) {
   const complex = spatial === 'complex';
   const builtins = complex ? complexFunctions : functions;
   const parameter = name => isParameter(name) && !(spatial && name === 'z') && !(complex && name === 'i');
@@ -190,12 +201,12 @@ function parseRow(text, functionNames, spatial = false, draft = false) {
   let axes = new Set();
   // The right side determines the row kind and is parsed first. Reserve
   // control indices for any integrals to the left of the equals sign.
-  const leftTokens = sides.length === 2 ? tokenize(sides[0], undefined, 0, draft, complex) : [];
+  const leftTokens = sides.length === 2 ? tokenize(sides[0], undefined, 0, draft, complex, equation) : [];
   let integralCount = leftTokens.filter(token => token === 'int').length;
   let approximationCount = leftTokens.filter(token => token === 'approx').length;
   function parse(side, offset = 0) {
     const positions = [];
-    const tokens = tokenize(side, positions, offset, draft, complex);
+    const tokens = tokenize(side, positions, offset, draft, complex, equation);
     const locals = [];
     let index = 0, bars = 0;
     function group() {
@@ -368,7 +379,29 @@ function parseRow(text, functionNames, spatial = false, draft = false) {
       const first = index, at = positions[index], token = tokens[index++];
       if (token === undefined) throw Error('Введите число, переменную или функцию');
       let node;
-      if (numeric(token)) node = { op: 0, value: +token };
+      if (equation && leibniz.test(token)) node = leibnizNode(token,equation);
+      else if (equation && token === equation.symbol) {
+        const prime = [];
+        while (tokens[index] === "'") prime.push(positions[index++]);
+        node = { op:stateOp, value:prime.length, prime:prime.length ? prime : undefined };
+        const pde = equation.type === 'pde';
+        const explicit = pde ? tokens[index+2] === ';' && tokens[index+3] === 't' && tokens[index+4] === ')' :
+          tokens[index+2] === ')';
+        if (explicit && tokens[index] === '(' && tokens[index+1] === 'x') {
+          node.argumentAt = positions[index+1];
+          node.open = positions[index];
+          if (pde) {
+            node.separator = positions[index+2];
+            node.timeAt = positions[index+3];
+          }
+          index += pde ? 5 : 3;
+          node.close = positions[index-1];
+        }
+      } else if (token === 't' && (equation?.type === 'pde' || fieldAxis === 't')) {
+        node = implicitAxis('y');
+      } else if ((equation || fieldAxis) && (token === 'y' || token === 'z' && spatial)) {
+        throw Error('Укажите '+(fieldAxis ?? (equation.type === 'pde' ? 'x, t' : 'x'))+' как независимую переменную');
+      } else if (numeric(token)) node = { op: 0, value: +token };
       else if (token === 'inf' || token === 'infinity')
         throw Error('∞ можно указать только как отдельный предел интегрирования');
       else if (draft && token.endsWith('□')) node = {};
@@ -471,6 +504,11 @@ function parseRow(text, functionNames, spatial = false, draft = false) {
   }
   const rhs = sides.at(-1);
   const root = parse(rhs, text.length - rhs.length);
+  if (equation) {
+    const left = parse(sides[0]);
+    return { kind:equation.type, equation, dependencies, root:{ op:binary['-'],left,arg:root },
+      integralCount:0, formula:[left,'=',root] };
+  }
   const base = { dependencies, root, integralCount, approximationCount, algebra, formula: [root] };
   if (root.token === '{') {
     const name = sides.length === 2 ? sides[0] : undefined;
@@ -596,7 +634,8 @@ export function draftFormula(text, offsets, names, spatial) {
   finish(text.length);
   map.push(offsets[text.length]);
   try {
-    const { formula } = parseRow(draft, names instanceof Set ? new Map([...names].map(n => [n, 'x'])) : names, spatial, true);
+    const functions = names instanceof Set ? new Map([...names].map(n => [n, 'x'])) : names ?? new Map();
+    const { formula } = parseRow(draft, functions, spatial, true, spatial !== 'complex' && equationInfo(draft,functions));
     return { formula, text: draft, offsets: map };
   } catch { return {}; }
 }
@@ -631,7 +670,7 @@ function ruleSettings(settings, node) {
 function dynamic(code, start = 0, end = code.length, sums = 0, scopes = 0) {
   for (let i = start; i < end; i += 2) {
     const op = code[i], arg = code[i+1];
-    if (op === 1 || op === 28 || op === axisZ || (op === local && arg >= sums) ||
+    if (op === 1 || op === 28 || op === axisZ || op === stateOp || (op === local && arg >= sums) ||
         (op === bound && arg >= scopes)) return true;
     if (isBlock(op)) {
       if (dynamic(code, i+2, i+2+2*arg, sums + (op === sum), scopes + (op !== sum))) return true;
@@ -1060,11 +1099,16 @@ export function solveRows(sources, evaluate, options = [], spatial = false) {
   let functionNames = declared;
   function readRow(text, index) {
     if (!text) return { kind: 'empty' };
+    let equation;
     try {
-      const row = parseRow(text, functionNames, spatial);
+      if (!complex) {
+        const info = equationInfo(text,functionNames);
+        if (info) equation = settingsFor(info, options[index]);
+      }
+      const row = parseRow(text, functionNames, spatial, false, equation);
       row.options = options[index];
       return row;
-    } catch (err) { return { kind: 'error', error: err.message, functionNames, spatial }; }
+    } catch (err) { return { kind: 'error', error: err.message, functionNames, spatial, equation }; }
   }
   // Propagate the full signature through forward references. An alias can
   // gain a second axis without changing the number of named functions.
@@ -1112,10 +1156,38 @@ export function solveRows(sources, evaluate, options = [], spatial = false) {
         if (binding.template && binding.parameter === subscript) parameter = subscript;
         bindings.set(key, binding);
       }
-      if (!missing.length && (row.algebra || [...bindings.values()].some(binding => binding.data)))
+      if (!row.equation && !missing.length && (row.algebra || [...bindings.values()].some(binding => binding.data)))
         root = foldArrays(root,bindings,row.options,evaluate,timings);
       if (missing.length) {
         result = { kind: 'error', error: 'Не заданы параметры', missing: [...new Set(missing)] };
+      } else if (row.equation) {
+        const checkBinding = binding => {
+          if (binding.data || binding.kind === 'vector') throw Error('Для уравнения нужны скалярные параметры и функции');
+        };
+        for (const binding of bindings.values()) checkBinding(binding);
+        const field = (source, axis, factor = 1) => {
+          const text = normalize(source);
+          if (!text || /[=≤]/.test(text)) throw Error('Введите значение условия справа от знака равенства');
+          const part = parseRow(text,functionNames,spatial,false,undefined,axis);
+          if (part.algebra) throw Error('Для условия нужно скалярное выражение');
+          for (const key of part.dependencies) {
+            if (!definitions.has(key)) throw Error('В условии не задан параметр '+key);
+            const binding = resolve(definitions.get(key));
+            if (binding.error) throw Error(binding.error);
+            checkBinding(binding);
+            bindings.set(key,binding);
+          }
+          if (factor === 1 || conditionNumber(source) !== undefined) return part.root;
+          return { op:binary['*'], left:{ op:0, value:factor }, arg:part.root };
+        };
+        const compile = node => {
+          const code = encode(node,bindings);
+          if (code.some((op,i) => !(i%2) && isBlock(op)))
+            throw Error('В условиях и уравнениях используйте функции без вложенных численных операций');
+          return code;
+        };
+        const code = solveEquation(root,row.equation,compile,field,evaluate,spatial,row.options?.cache);
+        result = { kind, code };
       } else if (root.data) {
         if (!['vector','variable','value'].includes(kind)) throw Error('Задайте вектор или матрицу отдельной строкой');
         const { data } = root;
@@ -1170,6 +1242,7 @@ export function solveRows(sources, evaluate, options = [], spatial = false) {
     if (timings.length) result.timings = timings;
     if (fits.length) result.fits = fits;
     result.formula = row.formula;
+    if (row.equation) result.equation = row.equation;
     result.spatial = spatial;
     result.calls = [...row.dependencies].filter(name => functionNames.has(name))
       .map(name => name + '(' + functionNames.get(name) + ')').join(',');

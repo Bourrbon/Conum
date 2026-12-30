@@ -1,8 +1,7 @@
 import { icon } from 'icons';
 import { validBounds } from 'project';
 
-function boundsFor(row, value) {
-  const saved = row.slider;
+function boundsFor(saved, value) {
   if (saved && value >= saved.min && value <= saved.max) {
     const index = (value - saved.min) / saved.step;
     if (Math.abs(index - Math.round(index)) < 1e-7) return saved;
@@ -27,6 +26,71 @@ function tick({ min, max, step }, index) {
   }
   const digits = Math.min(100, Math.max(0, decimals(min), decimals(step)));
   return Math.min(max, +(min + index * step).toFixed(digits));
+}
+
+// Shared by worksheet parameters and individual equation conditions.
+export function createRange(slider, { configure, beforeEdit, hide, change }) {
+  slider.replaceChildren(document.querySelector('#slider').content.cloneNode(true));
+  const form = slider.querySelector('form'), range = slider.querySelector('input[type=range]');
+  const error = form.querySelector('.error');
+  const minButton = slider.querySelector('.min'), maxButton = slider.querySelector('.max');
+  const control = { slider, range, edit, sync };
+  function edit(open, key = 'min') {
+    form.hidden = !open;
+    configure?.setAttribute('aria-expanded', open);
+    if (!open) return;
+    beforeEdit?.();
+    error.hidden = true;
+    for (const field of ['min','max','step']) form.elements[field].value = control.bounds[field];
+    form.elements[key].focus({ preventScroll: true });
+    form.elements[key].select();
+    form.scrollIntoView({ block: 'nearest' });
+  }
+  if (configure) configure.onclick = () => edit(form.hidden);
+  minButton.onclick = () => edit(true);
+  maxButton.onclick = () => edit(true,'max');
+  form.onkeydown = e => {
+    if (e.key === 'Escape') { edit(false); (configure ?? range).focus(); }
+  };
+  form.onsubmit = e => {
+    e.preventDefault();
+    const bounds = Object.fromEntries([...new FormData(form)].map(([k,v]) => [k, Number(v)]));
+    if (!validBounds(bounds)) {
+      error.textContent = bounds.min >= bounds.max ? 'Минимум должен быть меньше максимума'
+        : 'Задайте положительный шаг в пределах диапазона';
+      error.hidden = false;
+      return;
+    }
+    const { min, max, step } = bounds;
+    const n = Math.min(Math.floor((max-min)/step+1e-9),Math.max(0,Math.round((control.value-min)/step)));
+    edit(false);
+    change(tick(bounds,n),bounds);
+  };
+  const cancel = form.querySelector('.hide-slider');
+  if (!hide) cancel.textContent = 'Отмена';
+  cancel.onclick = () => {
+    edit(false);
+    if (hide) hide(control.bounds);
+    else range.focus();
+  };
+  range.onpointerdown = () => beforeEdit?.();
+  range.oninput = () => {
+    beforeEdit?.();
+    change(range.valueAsNumber,control.bounds,range);
+  };
+  function sync(label,value,saved) {
+    control.value = value;
+    range.setAttribute('aria-label',label);
+    const { min, max, step } = control.bounds = boundsFor(saved,value);
+    if (range.min !== String(min) || range.max !== String(max) || range.step !== String(step)) {
+      Object.assign(range,{ min,max,step });
+      minButton.textContent = String(min).replace('-', '−');
+      maxButton.textContent = max;
+    }
+    if (range.valueAsNumber !== value) range.value = value;
+    range.style.setProperty('--position',100*((value-min)/(max-min))+'%');
+  }
+  return control;
 }
 
 // Keep the original text to the left of the value, including any subscript.
@@ -78,59 +142,27 @@ export function setupSliders(remember, refresh) {
 
   function mount(row, el) {
     const slider = el.querySelector('.slider');
-    slider.replaceChildren(document.querySelector('#slider').content.cloneNode(true));
     const input = el.querySelector('.rhs input'), play = el.querySelector('.play');
-    const configure = el.querySelector('.configure'), form = slider.querySelector('form');
-    const range = slider.querySelector('input[type=range]');
-    const error = form.querySelector('.error');
-    const c = { row, input, play, slider, range, configure, form };
+    const configure = el.querySelector('.configure');
+    const c = createRange(slider,{
+      configure, beforeEdit: () => stop(row),
+      hide(bounds) {
+        remember();
+        row.slider = { ...bounds, hidden:true };
+        refresh();
+      },
+      change(value,bounds,edit) {
+        remember(edit);
+        row.slider = bounds;
+        setValue(c,value);
+        refresh();
+      },
+    });
+    Object.assign(c,{ row,input,play,configure });
     controls.set(row, c);
-    function edit(open, key = 'min') {
-      form.hidden = !open;
-      configure.setAttribute('aria-expanded', open);
-      if (!open) return;
-      stop(row);
-      error.hidden = true;
-      for (const field of ['min', 'max', 'step']) form.elements[field].value = c.bounds[field];
-      form.elements[key].focus({ preventScroll: true });
-      form.elements[key].select();
-      form.scrollIntoView({ block: 'nearest' });
-    }
     play.onclick = () => {
-      edit(false);
+      c.edit(false);
       setPlaying(c, !playing.has(row));
-    };
-    configure.onclick = () => edit(form.hidden);
-    for (const key of ['min','max']) slider.querySelector('.' + key).onclick = () => edit(true, key);
-    form.onkeydown = e => { if (e.key === 'Escape') { edit(false); configure.focus(); } };
-    form.onsubmit = e => {
-      e.preventDefault();
-      const bounds = Object.fromEntries([...new FormData(form)].map(([k,v]) => [k, Number(v)]));
-      if (!validBounds(bounds)) {
-        error.textContent = bounds.min >= bounds.max ? 'Минимум должен быть меньше максимума'
-          : 'Задайте положительный шаг в пределах диапазона';
-        error.hidden = false;
-        return;
-      }
-      remember();
-      const { min, max, step } = row.slider = bounds;
-      const n = Math.min(Math.floor((max - min) / step + 1e-9), Math.max(0, Math.round((c.value - min) / step)));
-      setValue(c, tick(bounds, n));
-      edit(false);
-      refresh();
-    };
-    form.querySelector('.hide-slider').onclick = () => {
-      remember();
-      row.slider = { ...c.bounds, hidden: true };
-      refresh();
-    };
-    range.onpointerdown = () => stop(row);
-    range.oninput = () => {
-      stop(row);
-      remember(range);
-      row.slider = c.bounds;
-      setValue(c, range.valueAsNumber);
-      refresh();
     };
     return c;
   }
@@ -153,19 +185,9 @@ export function setupSliders(remember, refresh) {
     const c = existing ?? mount(row, el);
     if (c.name !== result.name) {
       c.name = result.name;
-      c.range.setAttribute('aria-label', 'Слайдер ' + c.name);
       setPlaying(c, false);
     }
-    c.value = result.value;
-    const { min, max, step } = c.bounds = boundsFor(row, c.value);
-    if (c.range.min !== String(min) || c.range.max !== String(max) || c.range.step !== String(step)) {
-      Object.assign(c.range, { min, max, step });
-      c.slider.querySelector('.min').textContent = String(min).replace('-', '−');
-      c.slider.querySelector('.max').textContent = max;
-    }
-    if (c.range.valueAsNumber !== c.value) c.range.value = c.value;
-    const progress = 100 * ((c.value - min) / (max - min));
-    c.range.style.setProperty('--position', progress + '%');
+    c.sync('Слайдер ' + c.name,result.value,row.slider);
   }
   return { sync, stop, stopAll };
 }

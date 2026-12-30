@@ -1,0 +1,187 @@
+import { schemes } from 'differential';
+import { conditionNumber } from 'expression';
+import { createRange } from 'sliders';
+
+const prime = (symbol,i) => symbol+(i > 3 ? '⁽'+'⁰¹²³⁴⁵⁶⁷'[i]+'⁾' : '′'.repeat(i));
+const titles = { ode:'ОДУ', transport:'Перенос', heat:'Диффузия', wave:'Волновое уравнение' };
+
+// Rebuild only when the number or meaning of fields changes. Incomplete
+// edits and errors must leave the input and its caret in place.
+export function syncEquation(row, host, result, remember, refresh) {
+  const info = result.equation;
+  host.hidden = !info;
+  if (!info) {
+    host.replaceChildren();
+    delete host.dataset.layout;
+    return;
+  }
+  const { type, family, symbol, order, space, values, inflow } = info;
+  const boundary = values.problem === 'boundary';
+  const layout = [type,family,symbol,order,space,boundary,result.spatial].join();
+  function change(input, key, value) {
+    remember(input.tagName === 'SELECT' ? undefined : input);
+    const saved = row[type] ??= {};
+    saved[key] = value;
+    if (saved.sliders?.[key]) delete saved.sliders[key].factor;
+    if (key === 'end') delete saved.time;
+    refresh();
+  }
+  function line(className = '') {
+    const el = document.createElement('div');
+    el.className = 'integral '+className;
+    host.append(el);
+    return el;
+  }
+  function dropdown(parent, name, label, options) {
+    const select = document.createElement('select');
+    select.name = name;
+    select.setAttribute('aria-label',label);
+    for (const [value,text] of Object.entries(options)) select.add(new Option(text,value));
+    select.onchange = () => change(select,name,select.value);
+    parent.append(select);
+    return select;
+  }
+  function conditionSlider(parent, field, title) {
+    const name = field.name;
+    const wrapper = document.createElement('div');
+    wrapper.className = 'condition-control';
+    wrapper.dataset.condition = name;
+    const head = document.createElement('div');
+    head.className = 'condition-head';
+    const factor = document.createElement('button');
+    factor.className = 'condition-factor';
+    factor.title = 'Множитель выражения. Нажмите, чтобы вернуть 1';
+    factor.onclick = () => {
+      if (row[type]?.sliders?.[name]?.factor === undefined) return;
+      remember();
+      delete row[type].sliders[name].factor;
+      refresh();
+    };
+    const track = document.createElement('div');
+    parent.before(wrapper);
+    wrapper.append(head,track);
+    head.append(parent,factor);
+    const control = createRange(track,{
+      change(value,{ min,max,step },edit) {
+        remember(edit);
+        const saved = row[type] ??= {};
+        const sliders = saved.sliders ??= {};
+        const bounds = sliders[name] = { min,max,step };
+        if (factor.hidden) saved[name] = String(value);
+        else bounds.factor = value;
+        refresh();
+      },
+    });
+    wrapper.sync = current => {
+      const bounds = current.sliders?.[name];
+      const value = conditionNumber(current[name]);
+      const empty = !current[name].trim();
+      factor.hidden = empty || value !== undefined;
+      const multiplier = bounds?.factor ?? 1;
+      factor.textContent = '× '+String(multiplier).replace('-','−');
+      control.range.disabled = empty;
+      control.sync((factor.hidden ? 'Слайдер · ' : 'Множитель · ')+title,
+        empty ? 0 : value ?? multiplier,bounds);
+    };
+  }
+  function input(parent, name, label, title, condition = false) {
+    const el = document.createElement('label');
+    const caption = document.createElement('span');
+    caption.textContent = label;
+    const field = document.createElement('input');
+    field.name = name;
+    field.type = 'text';
+    field.inputMode = document.querySelector('#keys').hidden ? 'text' : 'none';
+    field.autocomplete = 'off';
+    field.maxLength = 160;
+    field.spellcheck = false;
+    field.setAttribute('aria-label',title);
+    if (condition) field.className = 'condition-value';
+    el.title = title;
+    field.oninput = () => change(field,field.name,field.value);
+    field.onkeydown = e => {
+      if (e.key === 'Enter' || e.key === 'Escape') field.blur();
+    };
+    el.append(caption,field);
+    parent.append(el);
+    if (condition) conditionSlider(parent,field,title);
+    return field;
+  }
+  if (host.dataset.layout !== layout) {
+    host.dataset.layout = layout;
+    host.replaceChildren();
+    const heading = line('scheme');
+    const label = document.createElement('strong');
+    label.textContent = type === 'ode' ? 'ОДУ · '+order+'-й порядок' :
+      space ? titles[family] : 'По t · '+order+'-й порядок';
+    heading.append(label);
+    dropdown(heading,'method','Схема решения',schemes[family]);
+    if (type === 'ode' && order > 1)
+      dropdown(line(),'problem','Тип условий',{ initial:'Начальные условия', boundary:'Краевые условия · стрельба' });
+    const domain = line('domain');
+    input(domain,'a','a =','Левая граница отрезка');
+    input(domain,'b','b =','Правая граница отрезка');
+    if (type === 'ode') {
+      if (!boundary) input(domain,'x0','x₀ =','Начальная точка');
+      const targets = {};
+      for (const edge of ['a','b']) for (let i=0; i<order; ++i)
+        targets[edge+i] = prime(symbol,i)+'('+edge+')';
+      for (let i=0; i<order; ++i) {
+        const parent = line(boundary ? 'boundary' : '');
+        if (boundary) {
+          dropdown(parent,'target'+i,'Граничное условие '+(i+1),targets);
+          input(parent,'boundary'+i,'=','Значение на границе '+(i+1),true);
+        } else {
+          const label = prime(symbol,i)+'(x₀)';
+          input(parent,'initial'+i,label+' =','Начальное условие '+label,true);
+        }
+      }
+    } else {
+      input(domain,'end','T =','Конечное время');
+      input(line(),'profile',symbol+'(x, 0) =','Начальный профиль по x',true);
+      if (order === 2) input(line(),'velocity','∂'+symbol+'/∂t (x, 0) =','Начальная скорость по x',true);
+      for (const side of space ? ['left','right'] : []) {
+        const left = side === 'left';
+        const edge = line('edge');
+        edge.dataset.side = side;
+        input(edge,side,symbol+'('+(left?'a':'b')+', t) =',(left?'Левая':'Правая')+' граница по времени t',true);
+      }
+      if (!result.spatial) {
+        const frame = line('time-slice');
+        input(frame,'time','t =','Время среза');
+        const slider = document.createElement('input');
+        slider.type = 'range';
+        slider.setAttribute('aria-label','Выбрать время среза');
+        slider.min = '0';
+        slider.step = 'any';
+        slider.oninput = () => change(slider,'time',String(+Number(slider.value).toPrecision(6)));
+        frame.append(slider);
+      }
+      const help = document.createElement('small');
+      help.textContent = result.spatial ? 'По второй оси — время t, высота — '+symbol+'(x, t)' :
+        'Срез при 0 ≤ t ≤ T. В 3D видна вся поверхность.';
+      host.append(help);
+      const notice = document.createElement('small');
+      notice.className = 'corner-mismatch';
+      notice.textContent = 'При t = 0 условия на границе расходятся. В угловых точках взяты граничные значения.';
+      host.append(notice);
+    }
+  }
+  for (const el of host.querySelectorAll('.integral [name]')) {
+    if (el.value !== values[el.name]) el.value = values[el.name];
+    if (el.tagName === 'SELECT') el.title = el.selectedOptions[0]?.textContent ?? '';
+  }
+  for (const control of host.querySelectorAll('.condition-control')) {
+    const edge = control.querySelector('.edge');
+    control.hidden = !!edge && family === 'transport' && edge.dataset.side !== inflow;
+    control.sync(values);
+  }
+  const notice = host.querySelector('.corner-mismatch');
+  if (notice) notice.hidden = !info.cornerMismatch;
+  const slider = host.querySelector('.time-slice input[type=range]');
+  if (slider) {
+    slider.disabled = !info.end;
+    slider.max = String(info.end ?? 1);
+    slider.value = String(result.code?.time ?? 0);
+  }
+}

@@ -75,8 +75,19 @@ export function matrixResult(data, format) {
   return math('math',matrixTable(data.map(items => items.map(x => math('mn',format(x))))));
 }
 
-function content({ token, left, arg, second, separator, args, separators, binder, body, prime, order, at, open, close, binderAt, partial, sign, signAt }) {
+function content({ token, left, arg, second, separator, args, separators, binder, body, prime, order, at, open, close, binderAt, partial, sign, signAt, notation, argumentAt, timeAt }) {
   const call = (child, a, b) => fence(child, a, b, open, close);
+  if (notation) {
+    const { symbol, axis, order } = notation;
+    const slash = token.indexOf('/'), symbolAt = token.lastIndexOf(symbol,slash);
+    const d = notation.partial ? '∂' : 'd', bottom = slash+1;
+    const axisAt = token.lastIndexOf(axis);
+    const power = (base,start,end) => order === 1 ? base :
+      math('msup',base,mark(math('mn',String(order)),at+start,end-start));
+    const top = power(mark(upright(d),at),1,symbolAt);
+    const dx = power(identifier(axis,at+axisAt),axisAt+1,token.length);
+    return fraction(row(top,identifier(symbol,at+symbolAt)),row(mark(upright(d),at+bottom,axisAt-bottom),dx));
+  }
   if (args) {
     if (token === '{' && args.every(item => item.token === '{'))
       return matrixTable(args.map(item => item.args.map(cell => render(cell))),at,close);
@@ -167,10 +178,14 @@ function content({ token, left, arg, second, separator, args, separators, binder
     }
   }
   if (/^[\d.]/.test(token)) return number(token, at);
-  if (prime) {
-    const exponent = prime.length <= 3 ? row(...prime.map(pos => mark(delimiter('′',false),pos))) :
+  if (prime || argumentAt !== undefined) {
+    const exponent = !prime ? undefined : prime.length <= 3 ? row(...prime.map(pos => mark(delimiter('′',false),pos))) :
       mark(fence(math('mn',String(prime.length))),prime[0],prime.at(-1)-prime[0]+1);
-    return row(identifier(token, at, exponent), call(render(arg)));
+    const symbol = identifier(token,at,exponent);
+    if (timeAt !== undefined) return row(symbol,call(row(identifier('x',argumentAt),
+      mark(op(';'),separator),identifier('t',timeAt))));
+    if (argumentAt !== undefined) return row(symbol,call(identifier('x',argumentAt)));
+    return arg ? row(symbol,call(render(arg))) : symbol;
   }
   if (arg?.token === undefined) return identifier(token, at);
   const name = token === 'log2' || token === 'log10' ?

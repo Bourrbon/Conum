@@ -14,6 +14,7 @@ if (process.argv.includes('--wasm')) {
 
 const modules = {
   linear: 'Numerical Methods/linear.mjs',
+  differential: 'Numerical Methods/differential.mjs',
   expression: 'Numerical Methods/expression.mjs',
   wasm: 'Engine/wasm.mjs',
   renderer: 'Engine/renderer.mjs',
@@ -30,6 +31,7 @@ const modules = {
   formula: 'UI/formula.mjs',
   editor: 'UI/editor.mjs',
   calculus: 'UI/calculus.mjs',
+  equations: 'UI/equations.mjs',
   preview: 'UI/preview.mjs',
   plot: 'UI/plot.mjs',
   arrows: 'UI/arrows.mjs',

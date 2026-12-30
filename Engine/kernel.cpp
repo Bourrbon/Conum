@@ -1,6 +1,7 @@
 #include "contour.hpp"
 #include "intercepts.hpp"
 #include "surface.hpp"
+#include "../Numerical Methods/evolution.hpp"
 
 // Only the wire buffers and the selected expression persist across Wasm calls.
 // Each sample() owns its own viewport, recursion budget and write position.
@@ -16,6 +17,10 @@ constinit conum::Surface surface{};
 constinit conum::cx::Complex result{};
 constinit conum::quadrature::Trace preview{};
 constinit conum::approximation::Fit fit{};
+namespace de = conum::differential;
+constinit de::Solution solution{};
+constinit de::Conditions conditions{};
+static_assert(sizeof(conditions) == 2*(de::nx+de::nt+2)*sizeof(double));
 }
 
 extern "C" {
@@ -34,6 +39,47 @@ unsigned segment_capacity() noexcept { return Sampler::capacity; }
 
 [[clang::export_name("selectProgram")]]
 bool select_program(unsigned length, bool complex) noexcept { return selected.load(input, length, complex); }
+
+[[clang::export_name("solution")]]
+auto solution_buffer() noexcept -> double* { return solution.data; }
+
+[[clang::export_name("conditions")]]
+auto initial_data() noexcept -> de::Conditions* { return &conditions; }
+
+[[clang::export_name("spaceSteps")]]
+unsigned space_steps() noexcept { return de::nx; }
+
+[[clang::export_name("timeSteps")]]
+unsigned time_steps() noexcept { return de::nt; }
+
+[[clang::export_name("selectSolution")]]
+bool select_solution(unsigned length, bool surface_grid, double time) noexcept {
+    if (surface_grid ? length != de::Solution::capacity || !(solution.data[0] < solution.data[1] &&
+        solution.data[2] > 0) : length < 6 || length > de::Solution::capacity || length%3) return false;
+    solution.length = length;
+    solution.surface = surface_grid;
+    solution.time = time;
+    selected.use_solution(solution);
+    return true;
+}
+
+[[clang::export_name("solveEquation")]]
+int solve_equation(unsigned length, unsigned order, unsigned method, double a, double b,
+                   double start_or_end, double speed, double diffusion, bool stationary_source) noexcept {
+    const bool evolution = method >= 3;
+    if (!order || order > (evolution ? 2 : de::max_order) || method > 8 ||
+        !(a < b && __builtin_isfinite(b-a)) ||
+        (evolution ? !(start_or_end > 0 && diffusion >= 0) : !(a <= start_or_end && start_or_end <= b)) ||
+        !selected.load(input,length,false,order)) return -3;
+    selected.begin_batch();
+    const auto rhs = [](double x, double time, const double* values) {
+        return selected.rhs(x,time,values);
+    };
+    const int size = evolution ?
+        de::evolve(rhs,solution.data,conditions,static_cast<de::Scheme>(method-3),a,b,start_or_end,speed,diffusion,stationary_source) :
+        de::ode(rhs,solution.data,order,a,b,start_or_end,conditions.initial,static_cast<de::OdeMethod>(method));
+    return selected.exhausted() ? -2 : size;
+}
 
 [[clang::export_name("evaluate")]]
 double evaluate(double x, double y, double z) noexcept {

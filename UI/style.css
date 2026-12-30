@@ -252,6 +252,32 @@ h1 { font-size: 18px; font-weight: 600; letter-spacing: -.3px; }
 .approximation .center input { font-variant-numeric: tabular-nums; }
 .approximation label select { height: 28px; border: 0; padding: 0; }
 .approximation small { grid-column: 1 / -1; color: var(--muted); font-size: 12px; }
+.conditions .integral { grid-template-columns: minmax(0, 1fr); gap: 5px; }
+.conditions .scheme { grid-template-columns: auto minmax(0,1fr); gap: 10px; }
+.conditions strong { font-weight: 500; font-size: 12px; color: var(--muted); }
+.conditions select { width: 100%; text-overflow: ellipsis; }
+.conditions .domain { grid-template-columns: repeat(auto-fit,minmax(71px,1fr)); }
+.conditions .boundary { grid-template-columns: minmax(80px, 2fr) minmax(0, 3fr); }
+.conditions .time-slice { grid-template-columns: minmax(86px, 1fr) minmax(0, 2fr); gap: 12px; }
+.conditions .integral label span { flex: none; white-space: nowrap; }
+.conditions .integral label input { font: 16px/1.3 var(--math); }
+.condition-control { min-width: 0; font-size: 13px; }
+.condition-head { display: flex; align-items: center; gap: 6px; }
+.condition-head .integral { flex: 1; min-width: 0; }
+.condition-factor {
+  padding: 4px 7px; color: var(--accent); background: var(--pale); font-variant-numeric: tabular-nums;
+  max-width: 36%; overflow-wrap: anywhere; min-height: 30px;
+}
+.condition-factor:hover { background: var(--pale-hover); }
+.condition-control .track { margin-top: 2px; }
+.condition-control .bounds { padding: 3px 0 8px; }
+.condition-control .track input:disabled { opacity: .4; cursor: default; }
+.conditions small { color: var(--muted); font-size: 12px; line-height: 1.4; }
+.conditions input[type=range] { height: 24px; accent-color: var(--curve); cursor: pointer; }
+.conditions { margin-bottom: 7px; }
+@container (max-width: 360px) {
+  .conditions .scheme { grid-template-columns: minmax(0, 1fr); }
+}
 @container (max-width: 350px) {
   .integral.approximation { grid-template-columns: minmax(0, 1fr); }
 }
@@ -336,7 +362,10 @@ h1 { font-size: 18px; font-weight: 600; letter-spacing: -.3px; }
   border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 1px 2px #17274b08;
 }
 #keys button.math { font: 19px/1 var(--math); }
-#complex-keys { display: contents; }
+#complex-keys, #equation-keys { display: contents; }
+#keys #equation-keys button { font: italic 16px var(--math); white-space: nowrap; padding: 0; }
+#keys #equation-keys button:last-child { font-size: 14px; }
+#keys #equation-keys button:first-child { font-size: 26px; }
 #real-keys {
   grid-column: 1 / -1; display: grid; gap: inherit;
   grid-template-columns: 1fr 1fr 1fr 2fr repeat(4,1fr);
@@ -345,7 +374,7 @@ h1 { font-size: 18px; font-weight: 600; letter-spacing: -.3px; }
 #keys #real-keys [data-key="geom_mean"] { font-size: 14px; }
 #keys #add-approx { font-size: 21px; }
 #complex-keys i { text-decoration: overline; }
-#keys:has(:is(#trig-keys,#linear-keys):not([hidden])) > :is(button,#real-keys,#complex-keys) { display: none; }
+#keys:has(:is(#trig-keys,#linear-keys):not([hidden])) > :is(button,#real-keys,#complex-keys,#equation-keys) { display: none; }
 #linear-keys { display: grid; grid-column: 1 / -1; grid-template-columns: repeat(3,minmax(0,1fr)); gap: inherit; }
 #linear-keys button { font: 16px var(--math); }
 #linear-keys button:nth-child(-n+4), #linear-keys button:last-child { background: var(--function-key); }

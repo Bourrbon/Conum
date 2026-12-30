@@ -39,10 +39,28 @@ class Surface {
         // Each improper complex integral can require thousands of samples.
         // Spend the frame budget on convergence, keeping an exact centre node.
         const unsigned n = f.complex_ray() ? 65 : max_side;
-        const double h = 2. / (n - 1);
+        double x0 = -1, x1 = 1, y0 = -1, y1 = 1;
+        // Cover the actual space-time rectangle, even for an evolution
+        // shorter than one ordinary mesh cell. Keep plot coordinates intact.
+        const auto* solution = f.solution();
+        if (solution && solution->surface) {
+            const auto* domain = solution->data;
+            if (box.x.logarithmic && domain[1] <= 0) return;
+            if (!box.x.logarithmic || domain[0] > 0) x0 = differential::max(-1,box.x.position(domain[0]));
+            x1 = differential::min(1,box.x.position(domain[1]));
+            if (!box.y.logarithmic) y0 = differential::max(-1,box.y.position(0));
+            y1 = differential::min(1,box.y.position(domain[2]));
+            if (!(x0 < x1 && y0 < y1)) return;
+        }
+        const double hx = (x1-x0)/(n-1), hy = (y1-y0)/(n-1);
         const auto height = [&](double x, double y, unsigned k) {
             x = box.x.value(x);
             y = box.y.value(y);
+            if (solution && solution->surface) {
+                const auto* domain = solution->data;
+                x = differential::max(domain[0],differential::min(domain[1],x));
+                y = differential::max(0,differential::min(domain[2],y));
+            }
             if (!complex) return box.z.position(f(x, y));
             const auto value = f.complex(x, y);
             if (!value.finite()) return cx::nan;
@@ -51,21 +69,21 @@ class Surface {
         };
         for (unsigned j = 0; j < n; ++j)
             for (unsigned i = 0; i < n; ++i)
-                values_[j*n+i] = height(i*h-1, j*h-1, j*n+i);
+                values_[j*n+i] = height(x0+i*hx, y0+j*hy, j*n+i);
         for (unsigned j = 0; j < n; ++j) {
             for (unsigned i = 0; i < n; ++i) {
                 const unsigned k = j*n+i;
                 const double z = values_[k];
                 cell_[k] = invalid;
                 if (!(__builtin_fabs(z) < 1e6)) continue;
-                const auto slope = [&](unsigned a, unsigned b) {
+                const auto slope = [&](unsigned a, unsigned b, double h) {
                     if (!__builtin_isfinite(values_[a])) a = k;
                     if (!__builtin_isfinite(values_[b])) b = k;
                     return (values_[a] - values_[b]) / (a == k || b == k ? h : 2*h);
                 };
-                const double dx = slope(i ? k-1 : k, i+1 < n ? k+1 : k);
-                const double dy = slope(j ? k-n : k, j+1 < n ? k+n : k);
-                cell_[k] = add(i*h-1, j*h-1, z, dx, dy, 1);
+                const double dx = slope(i ? k-1 : k, i+1 < n ? k+1 : k,hx);
+                const double dy = slope(j ? k-n : k, j+1 < n ? k+n : k,hy);
+                cell_[k] = add(x0+i*hx, y0+j*hy, z, dx, dy, 1);
                 if (complex && cell_[k] != invalid) colors[cell_[k]] = colors[k];
                 if (!i || !j) continue;
                 const double a = values_[k-1], b = values_[k-n], c = values_[k-n-1];
@@ -76,7 +94,7 @@ class Surface {
                 if (low > 1 || high < -1) continue;
                 // Reject a jump across an asymptote, but keep steep planes.
                 if (high - low > .5) {
-                    const double center = height((i-.5)*h-1, (j-.5)*h-1, invalid);
+                    const double center = height(x0+(i-.5)*hx, y0+(j-.5)*hy, invalid);
                     if (!(__builtin_fabs(center - (a+b+c+z)*.25) < .2 * (high-low))) continue;
                 }
                 quad(cell_[k-n-1], cell_[k-n], cell_[k], cell_[k-1]);

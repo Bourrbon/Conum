@@ -230,6 +230,24 @@ $('#new').onclick = () => {
   rows.querySelector('input').focus();
 };
 $('#demo').onclick = () => { remember(); load(project(true)); };
+$('#ode-demo').onclick = () => {
+  const next = project();
+  next.title = 'Дифференциальное уравнение';
+  next.rows = [makeRow(0,"y'' + 3y' - yx + x^2 = 4")];
+  next.camera = { x:1, y:3, zoom:1.55 };
+  remember();
+  load(next);
+};
+$('#pde-demo').onclick = () => {
+  const next = project();
+  next.title = 'Перенос в 3D';
+  next.mode = '3d';
+  next.rows = [makeRow(0,'df/dt = -2.5df/dx + x^5')];
+  next.rows[0].pde = { profile:'cos(pi*x/4)', end:'1.5' };
+  next.orbit = { ...next.orbit, zoom:2.3, focus:[0,.75,-1], zoomZ:1.25 };
+  remember();
+  load(next);
+};
 function rotationDemo(next) {
   next.rows[0].slider = { min: -3.14, max: 3.14, step: .01 };
   remember();
@@ -539,7 +557,7 @@ function numericLiteral(node) {
 function update(row, el, result) {
   const previous = programs.get(row);
   if (previous?.code && previous.spatial === result.spatial && previous.kind === result.kind &&
-      result.code && previous.code.length === result.code.length &&
+      result.code instanceof Float64Array && previous.code.length === result.code.length &&
       previous.code.every((v, i) => Object.is(v, result.code[i]))) result.code = previous.code;
   programs.set(row, result);
   const input = el.querySelector('.rhs input');

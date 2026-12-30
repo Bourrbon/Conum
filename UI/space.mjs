@@ -64,7 +64,7 @@ export function sceneAxes(v) {
   // corner. Rotation never moves a scale to another side of the box.
   const axes = [
     { name: complex ? 'Re z' : 'x', point: t => xy(t,frontY,floor) },
-    { name: complex ? 'Im z' : 'y', point: t => xy(frontX,t,floor) },
+    { name: complex ? 'Im z' : v.evolution ? 't' : 'y', point: t => xy(frontX,t,floor) },
     { name: modulus ? '|f(z)|' : complex ? 'Re f(z)' : 'z',
       point: t => xy(leftX,leftY,t) },
   ];
@@ -299,6 +299,7 @@ export function createSpace(kernel, host, redraw) {
       }
       top = Math.max(Math.SQRT2, ...meshes.map(({mesh}) => mesh.top));
       v = scene(view, orbit);
+      v.evolution = !!meshes.length && meshes.every(({curve}) => curve.code.grid);
       v.lines = v.radii.map((r,i) => {
         const step = gridStep(Math.max(125,v.scale*1.15)/r);
         return 2*r/(v.logs[i] && r >= 1 ? Math.max(1,step) : step);

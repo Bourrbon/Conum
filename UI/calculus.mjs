@@ -1,6 +1,7 @@
 import { approximationMethods, approximationSettings, defaultApproximation, defaultIntegral, finiteValue, gaussianRule } from 'expression';
 import { icon } from 'icons';
 import { setupPreview } from 'preview';
+import { syncEquation } from 'equations';
 
 const duration = new Intl.NumberFormat('ru-RU', { maximumSignificantDigits: 2 });
 function timeText(ms) {
@@ -13,7 +14,8 @@ export function setupCalculus(remember, refresh, kernel, plot) {
   const caches = new WeakMap();
   function options(row) {
     if (!caches.has(row)) caches.set(row, []);
-    return { integrals: row.integrals, approximations: row.approximations, cache: caches.get(row) };
+    return { integrals: row.integrals, approximations: row.approximations,
+      ode: row.ode, pde: row.pde, cache: caches.get(row) };
   }
   function approximationControl(row, index) {
     const el = document.querySelector('#approximation').content.firstElementChild.cloneNode(true);
@@ -89,6 +91,7 @@ export function setupCalculus(remember, refresh, kernel, plot) {
     return el;
   }
   function sync(row, el, result) {
+    syncEquation(row,el.querySelector('.conditions'),result,remember,refresh);
     syncApproximations(row, el.querySelector('.approximations'), result.fits);
     const host = el.querySelector('.integrals'), times = el.querySelector('.timings');
     const count = result.timings?.length ?? 0;

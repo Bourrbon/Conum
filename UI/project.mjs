@@ -47,7 +47,7 @@ export function parseProject(text) {
   const state = project();
   state.title = value.title.trim();
   state.rows = value.rows.map(({ source, visible, color, width, lineType = 'solid', transparency = 0,
-    phase = true, imaginaryColor = true, slider, integrals, approximations, projections }) => {
+    phase = true, imaginaryColor = true, slider, integrals, approximations, projections, ode, pde }) => {
     check(typeof source === 'string' && source.length <= 512 && typeof visible === 'boolean');
     check(typeof color === 'string' && /^#[0-9a-f]{6}$/i.test(color));
     check(weights.includes(width) && lineTypes.includes(lineType));
@@ -58,6 +58,31 @@ export function parseProject(text) {
     if (transparency) row.transparency = transparency;
     if (!phase) row.phase = false;
     if (!imaginaryColor) row.imaginaryColor = false;
+    for (const [type,fields] of Object.entries({ ode,pde })) {
+      if (fields === undefined) continue;
+      check(fields && typeof fields === 'object' && !Array.isArray(fields));
+      row[type] = {};
+      for (const [key,value] of Object.entries(fields)) {
+        if (key === 'sliders') {
+          check(value && typeof value === 'object' && !Array.isArray(value));
+          const sliders = row[type].sliders = {};
+          for (const [name,bounds] of Object.entries(value)) {
+            check(type === 'ode' ? /^(initial|boundary)[0-7]$/.test(name) : /^(profile|velocity|left|right)$/.test(name));
+            check(bounds && validBounds(bounds));
+            const { min,max,step,factor } = bounds;
+            sliders[name] = { min,max,step };
+            if (factor !== undefined) {
+              check(Number.isFinite(factor));
+              sliders[name].factor = factor;
+            }
+          }
+          continue;
+        }
+        check(/^(method|problem|a|b|x0|end|time|profile|velocity|left|right|(initial|boundary|target)[0-7])$/.test(key));
+        check(typeof value === 'string' && value.length <= 160);
+        row[type][key] = value;
+      }
+    }
     if (projections !== undefined) {
       const allowed = projectionTargets(3);
       check(Array.isArray(projections) && projections.length <= allowed.length &&

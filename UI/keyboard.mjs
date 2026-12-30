@@ -24,9 +24,11 @@ export function setupKeyboard(resolveField, nextRow, addOperation, isVector) {
     'left', 'right', '0', '.', '+', 'enter',
   ];
   function press(key, wrap = false) {
-    const input = resolveField();
+    const condition = document.querySelector('.conditions input[type=text]:focus');
+    const input = condition ?? resolveField();
     if (!input) return;
     input.focus();
+    if (condition && key === 'enter') { input.blur(); return; }
     let a = input.selectionStart, b = input.selectionEnd;
     if (key === 'enter') { nextRow(input); return; }
     if (key === 'left' || key === 'right') {
@@ -154,7 +156,8 @@ export function setupKeyboard(resolveField, nextRow, addOperation, isVector) {
     const template = document.querySelector('#row').content.querySelector('.rhs input');
     template.inputMode = show ? 'none' : 'text';
     for (const input of document.querySelectorAll('.rhs input')) input.inputMode = template.inputMode;
-    const active = document.querySelector('.rhs input:focus');
+    for (const input of document.querySelectorAll('.conditions input[type=text]')) input.inputMode = template.inputMode;
+    const active = document.querySelector('.rhs input:focus, .conditions input[type=text]:focus');
     active?.scrollIntoView({ block: 'nearest' });
   }
   toggle.onmousedown = e => e.preventDefault();
@@ -163,6 +166,7 @@ export function setupKeyboard(resolveField, nextRow, addOperation, isVector) {
     linear.hidden = true;
     const complex = mode === 'complex';
     keys.querySelector('#real-keys').hidden = complex;
+    keys.querySelector('#equation-keys').hidden = complex;
     keys.querySelector('#complex-keys').hidden = !complex;
     axis = complex ? 'z' : 'x';
     const labels = { b: complex ? 'i' : 'b', c: complex ? 'f' : mode === '3d' ? 'z' : 'c',

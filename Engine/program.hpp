@@ -2,6 +2,7 @@
 
 #include "../Numerical Methods/quadrature.hpp"
 #include "../Numerical Methods/approximation.hpp"
+#include "../Numerical Methods/differential.hpp"
 #include "gamma.hpp"
 
 namespace conum {
@@ -26,7 +27,7 @@ class Program {
         imaginary = 38, real_part = 39, imag_part = 40, phase = 41, conjugate = 42,
         gamma = 43, log_gamma = 44, acot = 45, asinh = 46, acosh = 47, atanh = 48,
         hermite = 49, laguerre = 50, higher = 51, minimum = 52, maximum = 53,
-        average = 54, geometric_mean = 55, polynomial = 56, expansion, fourier, spline, pade, count,
+        average = 54, geometric_mean = 55, polynomial = 56, expansion, fourier, spline, pade, state, count,
     };
 
     static constexpr bool block(Op op) noexcept {
@@ -101,8 +102,9 @@ public:
 
     // Decode once per selection. Evaluation can then run without per-point
     // stack checks or converting double opcodes in its inner loop.
-    [[nodiscard]] bool load(const Input& input, unsigned length, bool complex) noexcept {
+    [[nodiscard]] bool load(const Input& input, unsigned length, bool complex, unsigned order = 0) noexcept {
         size_ = 0;
+        solution_ = nullptr;
         complex_ = complex;
         complex_ray_ = false;
         if (length > capacity) return false;
@@ -112,6 +114,9 @@ public:
             if (!(raw >= 0 && raw < static_cast<unsigned>(Op::count)) ||
                 __builtin_floor(raw) != raw) return false;
             const auto op = static_cast<Op>(static_cast<unsigned>(raw));
+            if (op == Op::state && !(argument >= 0 && argument < order && __builtin_floor(argument) == argument))
+                return false;
+            if (order && (complex || block(op))) return false;
             if (!complex && op >= Op::imaginary && op <= Op::conjugate) return false;
             instructions_[i] = {op, argument};
         }
@@ -119,6 +124,21 @@ public:
         program_id_ = ++epoch_;
         size_ = length;
         return true;
+    }
+
+    void use_solution(const differential::Solution& solution) noexcept {
+        solution_ = &solution;
+        complex_ = complex_ray_ = false;
+        size_ = 0;
+    }
+    [[nodiscard]] const differential::Solution* solution() const noexcept { return solution_; }
+
+    [[nodiscard]] double rhs(double x, double time, const double* values) noexcept {
+        state_ = values;
+        remaining_ -= static_cast<int>(size_);
+        const double result = (*this)(x,time);
+        state_ = nullptr;
+        return result;
     }
 
     // A variable integration limit may require thousands of integrals per
@@ -145,6 +165,7 @@ public:
     }
 
     [[nodiscard]] double operator()(double x, double y = 0, double z = 0) const noexcept {
+        if (solution_) return (*solution_)(x,y);
         if (complex_ || size_ == 0 || exhausted()) return __builtin_nan("");
         return run<false>(0, size_, x, y, z, 0, {});
     }
@@ -167,7 +188,7 @@ private:
         for (unsigned i = start; i < end; ++i) {
             const auto [op, argument] = instructions_[i];
             if (op == Op::constant || op == Op::axis_x || op == Op::axis_y || op == Op::axis_z ||
-                op == Op::imaginary) {
+                op == Op::imaginary || op == Op::state) {
                 ++depth;
             } else if (op == Op::index || op == Op::bound) {
                 const unsigned count = op == Op::index ? sums : unsigned(diff) + unsigned(integral);
@@ -334,7 +355,7 @@ private:
         for (unsigned i = start; i < end; ++i) {
             const auto [op, argument] = instructions_[i];
             using enum Op;
-            if (op == constant || op == axis_x || op == axis_y || op == axis_z || op == index || op == bound) {
+            if (op == constant || op == axis_x || op == axis_y || op == axis_z || op == index || op == bound || op == state) {
                 if constexpr (diff) {
                     slopes[depth] = slope;
                     dependencies[depth] = depends;
@@ -343,6 +364,7 @@ private:
                 }
                 stack[depth++] = top;
                 top = op == constant ? argument : op == axis_x ? x : op == axis_y ? y : op == axis_z ? z :
+                    op == state ? (state_ ? state_[static_cast<unsigned>(argument)] : cx::nan) :
                     op == bound ? (argument == 0 ? scope.current : scope.outer) :
                     indices_[sums - 1 - static_cast<unsigned>(argument)];
                 continue;
@@ -613,6 +635,8 @@ private:
     }
 
     mutable double indices_[max_sums]{};
+    const differential::Solution* solution_ = nullptr;
+    const double* state_ = nullptr;
     Instruction instructions_[capacity]{};
     Captures captures_[capacity]{};
     unsigned size_ = 0;
