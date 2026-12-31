@@ -66,6 +66,49 @@ async function checkEquations(page) {
   const range = name => control(name).getByRole('slider');
   const ranges = page.locator('.condition-control input[type=range]:visible');
   const error = page.locator('.row > .error');
+  await field.fill('diff(z; y) = 0.1diffn(z; x; 2)');
+  assert.equal(await setting('method').inputValue(),'rannacher');
+  assert.deepEqual(await page.locator('.pretty mfrac').allTextContents(),['∂∂y','∂2∂x2']);
+  assert.ok(await page.locator('.zero-solution').isVisible());
+  assert.ok(await page.locator('.time-slice').getByText('y =').isVisible());
+  await field.fill('∂u(x, t)/∂t = 0.1∂²u(x, t)/∂x²');
+  assert.deepEqual(await page.locator('.pretty mfrac').allTextContents(),['∂u(x,t)∂t','∂2u(x,t)∂x2']);
+  await field.fill('diff(u; t) = 0.1diffn(u; x; 2)');
+  await field.evaluate(el => el.setSelectionRange(9,9));
+  await page.locator('#argument-hint mark').getByText('переменная',{exact:true}).waitFor();
+  await setting('profile').fill('cos(pi*x/4)');
+  assert.ok(await page.locator('.zero-solution').isHidden());
+  assert.ok(await error.isHidden());
+  await page.click('[data-mode="3d"]');
+  assert.ok(await bluePixels(page) > 500);
+  assert.ok(await setting('time').isHidden());
+  await page.click('[data-mode="2d"]');
+  await field.fill('diff(u;t)=diffn(u;x;2)');
+  await setting('profile').fill('10');
+  await setting('end').fill('100');
+  await setting('time').fill('79.9213');
+  const scheme = setting('method');
+  assert.deepEqual(await scheme.locator('option').evaluateAll(options => options.map(o => o.value)),
+    ['rannacher','crank','implicit','spectral']);
+  assert.equal(await scheme.inputValue(),'rannacher');
+  assert.ok(await error.isHidden());
+  assert.ok(await page.locator('.corner-mismatch').isVisible());
+  for (const method of ['crank','implicit','spectral','rannacher']) {
+    await scheme.selectOption(method);
+    assert.ok(await error.isHidden());
+    assert.equal(await setting('time').inputValue(),'79.9213');
+    assert.equal(await setting('profile').inputValue(),'10');
+  }
+  const heat = await download(page,'#json');
+  assert.equal(JSON.parse(readFileSync(heat,'utf8')).rows[0].pde.method,'rannacher');
+  await scheme.selectOption('crank');
+  await page.reload();
+  await scheme.waitFor();
+  assert.equal(await scheme.inputValue(),'crank');
+  await page.setInputFiles('#file',heat);
+  await page.waitForFunction(() => document.querySelector('.conditions [name=method]')?.value === 'rannacher');
+  assert.equal(await setting('end').inputValue(),'100');
+  await page.click('.brand');
   await field.fill("y'' + 3y' - yx + x^2 = 4");
   assert.equal(await values.count(),2);
   assert.equal(await setting('method').inputValue(),'dopri');
@@ -150,7 +193,7 @@ async function checkEquations(page) {
   await field.fill('du/dt = 0.1d2u/dx2');
   assert.equal(await values.count(),3);
   assert.equal(await ranges.count(),3);
-  assert.equal(await setting('method').inputValue(),'crank');
+  assert.equal(await setting('method').inputValue(),'rannacher');
   await field.fill('∂²u/∂t² = ∂²u/∂x²');
   assert.equal(await values.count(),4);
   assert.equal(await ranges.count(),4);
@@ -178,6 +221,34 @@ async function checkEquations(page) {
   await page.click('#ode-demo');
   assert.equal(await values.count(),2);
   assert.ok(await error.isHidden());
+  await scheme.selectOption('spectral');
+  await field.fill("y''''=0");
+  await setting('problem').selectOption('boundary');
+  assert.equal(await values.count(),4);
+  assert.ok(await error.isHidden());
+  await field.fill('∂²u/∂t²=-∂⁴u/∂x⁴');
+  assert.equal(await scheme.inputValue(),'spectral');
+  assert.equal(await values.count(),6);
+  assert.equal(await setting('nodes').inputValue(),'33');
+  await setting('nodes').selectOption('49');
+  await setting('profile').fill('cos(pi*x/4)');
+  await setting('left2').fill('t');
+  await setting('right2').fill('-t');
+  assert.ok(await error.isHidden());
+  const beam = await download(page,'#json');
+  await page.click('.brand');
+  await page.setInputFiles('#file',beam);
+  await setting('right2').waitFor();
+  assert.equal(await setting('nodes').inputValue(),'49');
+  assert.equal(await setting('left2').inputValue(),'t');
+  assert.equal(await setting('right2').inputValue(),'-t');
+  assert.ok(await error.isHidden());
+  await page.click('#document');
+  await page.click('#beam-demo');
+  assert.equal(await scheme.inputValue(),'spectral');
+  assert.equal(await setting('end').inputValue(),'4');
+  assert.ok(await setting('time').isHidden());
+  assert.ok(await bluePixels(page) > 500);
 }
 
 async function checkVectors(page) {
@@ -359,7 +430,8 @@ async function checkRotation3D(page) {
   const rows = page.locator('.row');
   await page.click('#document');
   const examples = await page.locator('#open ~ button').allTextContents();
-  assert.deepEqual(examples.slice(0,3),['Пример графиков','Поворот вектора','Поворот вектора в 3D']);
+  assert.deepEqual(examples.slice(0,5),['Пример графиков','ОДУ второго порядка','Перенос в 3D',
+    'Поворот вектора','Поворот вектора в 3D']);
   assert.ok(!examples.includes('Пример со слайдерами'));
   await page.click('#rotation-3d-demo');
   assert.equal(await page.getAttribute('[data-mode="3d"]','aria-pressed'),'true');
@@ -507,7 +579,7 @@ async function checkMigration(browser) {
   await page.reload();
   await page.waitForSelector('.row');
   assert.equal(await page.title(), 'График — Conum');
-  assert.equal(await page.locator('.brand title').textContent(), 'Conum');
+  assert.ok(await page.getByRole('button',{name:/^Conum/}).isVisible());
   assert.equal(await page.evaluate(() => localStorage.getItem('conum.theme')), 'light');
   assert.equal(await page.locator('#panel').evaluate(el => el.offsetWidth), 420);
   await page.locator('#panel-resizer').dblclick();
@@ -960,7 +1032,7 @@ async function checkCalculus(page, fallback = false) {
   assert.equal(await field(0).inputValue(), 'int(x^2; 0; 1)');
   assert.equal(await method.inputValue(), 'kronrod');
   assert.equal(await setting.inputValue(), '1e-11');
-  assert.equal(await output(0), '= 0.333333333333');
+  assert.equal(await output(0), '0.333333333333');
   assert.match(await time.innerText(), /≈ .*мк?с|шага таймера/);
   await time.click();
   assert.ok(await row(0).locator('.limits').isVisible());
@@ -969,44 +1041,44 @@ async function checkCalculus(page, fallback = false) {
   await page.click('[data-key="∞"]');
   assert.equal(await field(0).inputValue(), 'int(exp(-x^2);-inf;+∞)');
   assert.equal(await row(0).locator('.limits').textContent(), '∫−∞+∞');
-  assert.equal(await output(0), '= 1.77245385091');
+  assert.equal(await output(0), '1.77245385091');
   await field(0).fill('int(tanh(x+1)exp(-x^2);-inf;inf)');
-  assert.equal(await output(0), '= 1.12040451873');
+  assert.equal(await output(0), '1.12040451873');
   await setting.fill('1e-8');
   await field(0).fill('int(x^2; 0; 1)');
   await method.selectOption('midpoint');
   await setting.fill('2');
-  assert.equal(await output(0), '= 0.3125');
+  assert.equal(await output(0), '0.3125');
   await method.selectOption('trapezoid');
-  assert.equal(await output(0), '= 0.375');
+  assert.equal(await output(0), '0.375');
   await method.selectOption('simpson');
-  assert.equal(await output(0), '= 0.333333333333');
+  assert.equal(await output(0), '0.333333333333');
   await setting.fill('3');
   assert.match(await row(0).locator('.error').innerText(), /чётное/);
   assert.ok(await row(0).locator('.result').isHidden());
   await setting.fill('4');
   await field(0).fill('int(y^2;y;0;3)');
-  assert.equal(await output(0), '= 9');
+  assert.equal(await output(0), '9');
   assert.match(await row(0).locator('math').textContent(), /dy$/);
   await field(0).fill('diff(y^3;y;2)');
-  assert.equal(await output(0), '= 12');
+  assert.equal(await output(0), '12');
   assert.match(await row(0).locator('math').textContent(), /ddy.*y=2/);
   await field(0).fill('a = int(f(x);0;b)');
   await page.click('#add');
   await field(1).fill('b=2');
   await page.click('#add');
   await field(2).fill('f(x)=x^3');
-  assert.equal(await output(0), '= 4');
+  assert.equal(await output(0), '4');
   await row(1).getByRole('slider').press('ArrowRight');
-  assert.equal(await output(0), '= 4.862025');
+  assert.equal(await output(0), '4.862025');
   await page.click('#undo');
-  assert.equal(await output(0), '= 4');
+  assert.equal(await output(0), '4');
   await field(2).click();
   await page.click('#add-derivative');
   assert.equal(await field(3).inputValue(), 'diff(f(x))');
   assert.ok(await row(3).locator('.color').isVisible());
   await field(3).fill("f'(b)");
-  assert.equal(await output(3), '= 12');
+  assert.equal(await output(3), '12');
   await page.click('#add');
   await field(4).fill('int(sin(x);0;x)');
   await row(4).locator('.timings').getByText(/Расчёт графика/).waitFor();
@@ -1036,14 +1108,14 @@ async function checkCalculus(page, fallback = false) {
   assert.equal(await setting.inputValue(), '1e-8');
   await method.selectOption('trapezoid');
   assert.equal(await setting.inputValue(), '4');
-  assert.equal(await output(0), '= 4.25');
+  assert.equal(await output(0), '4.25');
   await page.reload();
   assert.equal(await method.inputValue(), 'trapezoid');
-  assert.equal(await output(0), '= 4.25');
+  assert.equal(await output(0), '4.25');
   await field(0).fill('int(x^2;0;1)+int(x^2;0;1)');
   await row(0).locator('select').nth(1).selectOption('midpoint');
   await row(0).locator('.integral input').nth(1).fill('2');
-  assert.equal(await output(0), '= 0.65625');
+  assert.equal(await output(0), '0.65625');
   assert.equal(await time.count(), 2);
   await field(0).fill('int(x^2;0;1)');
   await method.selectOption('midpoint');
@@ -1061,7 +1133,7 @@ async function checkCalculus(page, fallback = false) {
   assert.ok(home.y + home.height <= fullscreen.y);
   await page.click('#add-integral');
   assert.equal(await field(0).inputValue(), '1+int(x^2; 0; 1)');
-  assert.equal(await output(0), '= 1.328125');
+  assert.equal(await output(0), '1.328125');
   await page.click('#toggle-keys');
 }
 
@@ -1070,6 +1142,40 @@ async function checkTypesetting(page) {
   await page.click('#new');
   const field = page.locator('.rhs input').first();
   const preview = page.locator('.pretty').first();
+  async function checkCaret(token, edge) {
+    const delta = await token.evaluate(async (el, edge) => {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const box = el.getBoundingClientRect();
+      const caret = el.closest('.rhs').querySelector('.caret').getBoundingClientRect();
+      return Math.hypot(caret.left+caret.width/2-box[edge], caret.top+caret.height/2-box.top-box.height/2);
+    },edge);
+    assert.ok(delta < 2, (await field.inputValue())+' — caret off by '+delta+'px');
+  }
+  for (const prefix of ['sum(', 'int(', 'diffn(']) {
+    await field.fill('y='+prefix);
+    const body = preview.locator('mi[data-start="'+(2+prefix.length)+'"]').last();
+    assert.equal(await body.textContent(),'□');
+    await checkCaret(body,'left');
+    await field.pressSequentially('x');
+    assert.equal(await body.textContent(),'x');
+    await checkCaret(body,'right');
+  }
+  await field.fill('y=sum(x;n;1;10)');
+  await field.press('ArrowLeft');
+  await checkCaret(preview.locator('munderover > mn'),'right');
+  await field.press('ArrowRight');
+  await checkCaret(preview.locator('mrow:has(> munderover)'),'right');
+  await field.fill('y=diffn(x;x;2)');
+  const lowerOrder = preview.locator('mfrac mn').last();
+  const lowerBox = await lowerOrder.boundingBox();
+  await page.mouse.click(lowerBox.x+lowerBox.width*.9,lowerBox.y+lowerBox.height/2);
+  await checkCaret(lowerOrder,'right');
+  await field.press('Backspace');
+  await page.keyboard.type('3');
+  assert.equal(await field.inputValue(),'y=diffn(x;x;3)');
+  await field.fill('y=1/(x+1)+x');
+  await field.evaluate(el => el.setSelectionRange(9,9));
+  await checkCaret(preview.locator('mfrac'),'right');
   const source = 'f_{12}(x) = sqrt((1+x**2)/(1+1/(2x)))';
   await field.fill(source);
   assert.ok(await preview.locator('math msqrt').isVisible());
@@ -1247,7 +1353,9 @@ async function checkAxes(page) {
   assert.equal(orbit.pitch,.78);
   await page.mouse.move(x,y);
   await page.locator('#probe output').waitFor();
-  assert.equal(await page.textContent('#probe output'),'(1, 1, 1)');
+  // The camera fits the surface vertically, so the viewport centre need not be (1,1,1).
+  const [a3,b3,c3] = (await page.textContent('#probe output')).slice(1,-1).split(',').map(Number);
+  assert.ok(a3 > 0 && b3 > 0 && c3 > 0 && Math.abs(a3*b3-c3) < 1e-4);
   await page.click('[data-mode=complex]');
   await page.click('[data-view=polar]');
   await page.click('#settings');
@@ -1269,7 +1377,11 @@ async function checkGestures(page) {
     return graph.mode === '2d' ? graph.camera :
       graph.mode === 'complex' && graph.realImag ? graph.reOrbit : graph.orbit;
   });
-  const home = () => page.click('#home');
+  const home = async () => {
+    await page.click('#home');
+    // Wait for the mesh and its projected scale before dispatching synthetic gestures.
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+  };
   for (const mode of ['2d','3d','complex','polar']) {
     if (mode === 'polar') await page.click('[data-view=polar]');
     else await page.click('[data-mode="'+mode+'"]');
@@ -1370,7 +1482,7 @@ async function checkSpace(page, fallback = false) {
   assert.equal(await page.locator('.error:visible').count(),0);
   assert.ok(await bluePixels(page) > 10000);
   await field.fill('z_1(0;0)');
-  assert.equal(await page.locator('.row').first().locator('.result').innerText(), '= 1');
+  assert.equal(await page.locator('.row').first().locator('.result').innerText(), '1');
   assert.equal(await page.locator('.pretty math').first().textContent(), 'z1(0;0)');
   await source.click();
   await showKeyboard(page);
@@ -1455,7 +1567,7 @@ async function checkFactorial(page) {
   await field.fill('5');
   await field.press('End');
   await factorial.click();
-  assert.equal(await page.locator('.row .result').first().textContent(), '= 120');
+  assert.equal(await page.locator('.row .result').first().textContent(), '120');
   await field.fill('x!');
   await field.selectText();
   await page.getByRole('button', { name: 'Гамма-функция' }).click();
@@ -1535,7 +1647,7 @@ async function checkComplex(page, fallback) {
   assert.match(await probe.textContent(), /arg f\(z\) не определён/);
   await page.click('#document');
   await page.click('#complex-demo');
-  assert.equal(await page.locator('.result:visible').textContent(), '= 1.4 + 0.8i');
+  assert.equal(await page.locator('.result:visible').textContent(), '1.4 + 0.8i');
   await page.locator('.slider input[type=range]').press('ArrowRight');
   assert.equal(await page.locator('.rhs input').nth(1).inputValue(),'a = 1.1');
   assert.equal(await page.locator('.error:visible,.suggestions:visible').count(),0);
@@ -1603,16 +1715,16 @@ async function checkSums(page, fallback = false) {
   await showKeyboard(page);
   await page.click('#add-sum');
   assert.equal(await field(0).inputValue(), 'sum(n^2; n; 1; 10)');
-  assert.equal(await row(0).locator('.result').innerText(), '= 385');
+  assert.equal(await row(0).locator('.result').innerText(), '385');
   await field(0).fill('1+n');
   await field(0).evaluate(input => input.setSelectionRange(2, 3));
   await page.click('#add-sum');
   assert.equal(await field(0).inputValue(), '1+sum(n; n; 1; 10)');
-  assert.equal(await row(0).locator('.result').innerText(), '= 56');
+  assert.equal(await row(0).locator('.result').innerText(), '56');
   await page.click('#document');
   await page.click('#fourier');
   await row(6).getByText(/Интегралов 20/).waitFor();
-  assert.equal(await row(3).locator('.result').innerText(), '= 3.41614683655');
+  assert.equal(await row(3).locator('.result').innerText(), '3.41614683655');
   assert.equal(await page.locator('.error:visible,.suggestions:visible').count(), 0);
   assert.equal(await page.getByRole('slider').count(), 3);
   assert.ok(await row(6).locator('.sum-symbol').isVisible());

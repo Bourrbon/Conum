@@ -57,7 +57,11 @@ function number(text, at) {
 }
 
 function render(node, unwrap = false) {
-  let result = content(node);
+  let result = content(node.display ? { ...node, ...node.display } : node);
+  // Some closing parentheses have no glyph (or the final argument was
+  // moved into a limit). Anchor their far side to the whole operation.
+  const end = node.close ?? (['/', '^'].includes(node.token) ? node.arg.groups?.at(-1)?.[1] : undefined);
+  if (end !== undefined) result.dataset.closeAt = end;
   // The fraction bar, exponent position or radical already groups its contents.
   const groups = node.groups ?? [];
   for (let i = 0; i < groups.length - Number(unwrap); ++i)
@@ -75,18 +79,25 @@ export function matrixResult(data, format) {
   return math('math',matrixTable(data.map(items => items.map(x => math('mn',format(x))))));
 }
 
-function content({ token, left, arg, second, separator, args, separators, binder, body, prime, order, at, open, close, binderAt, partial, sign, signAt, notation, argumentAt, timeAt }) {
+function content({ token, left, arg, second, separator, args, separators, binder, body, prime, order, at, open, close, binderAt, alias, partial, sign, signAt, notation, argumentAt, timeAt, timeAxis }) {
   const call = (child, a, b) => fence(child, a, b, open, close);
   if (notation) {
-    const { symbol, axis, order } = notation;
-    const slash = token.indexOf('/'), symbolAt = token.lastIndexOf(symbol,slash);
+    const { symbol, time, axis, order } = notation;
+    const slash = token.indexOf('/'), openAt = token.indexOf('(');
+    const symbolAt = token.lastIndexOf(symbol,time ? openAt : slash);
     const d = notation.partial ? '∂' : 'd', bottom = slash+1;
     const axisAt = token.lastIndexOf(axis);
     const power = (base,start,end) => order === 1 ? base :
       math('msup',base,mark(math('mn',String(order)),at+start,end-start));
     const top = power(mark(upright(d),at),1,symbolAt);
     const dx = power(identifier(axis,at+axisAt),axisAt+1,token.length);
-    return fraction(row(top,identifier(symbol,at+symbolAt)),row(mark(upright(d),at+bottom,axisAt-bottom),dx));
+    const numerator = row(top,identifier(symbol,at+symbolAt));
+    if (time) {
+      const sep = token.indexOf(';');
+      numerator.append(fence(row(identifier('x',at+token.indexOf('x',openAt)),mark(op(';'),at+sep),
+        identifier(time,at+token.indexOf(time,sep))), '(', ')', at+openAt, at+token.indexOf(')')));
+    }
+    return fraction(numerator,row(mark(upright(d),at+bottom,axisAt-bottom),dx));
   }
   if (args) {
     if (token === '{' && args.every(item => item.token === '{'))
@@ -160,18 +171,18 @@ function content({ token, left, arg, second, separator, args, separators, binder
       limits.classList.add('limits');
       const inside = render(body);
       const group = body.left && ['+', '-'].includes(body.token) && !body.groups;
-      return row(limits, group ? fence(inside) : inside, space(), upright('d'), identifier(binder, binderAt ?? close));
+      return row(limits, group ? fence(inside) : inside, space(), upright('d'), identifier(binder, binderAt));
     }
     case 'diffn': case 'diff': {
       const d = partial ? '∂' : 'd';
-      let numerator = upright(d), power;
+      let numerator = mark(upright(d), at, alias ? 1 : token.length), power;
       if (order) {
         power = render(order);
         // Both exponents refer to the same editable order.
         numerator = math('msup',numerator,power.cloneNode(true));
       }
-      const dx = row(upright(d), identifier(binder, binderAt, power));
-      const result = row(mark(fraction(numerator, dx), at, token.length),
+      const dx = row(mark(upright(d),alias ? at+2 : undefined), identifier(binder, binderAt, power));
+      const result = row(fraction(numerator, dx),
         fence(render(body, true), '(', ')', open, arg.token === undefined ? close : undefined));
       if (arg.token === undefined) return result;
       return math('msub', row(result, delimiter('|')), row(identifier(binder), op('='), render(arg)));
@@ -183,7 +194,7 @@ function content({ token, left, arg, second, separator, args, separators, binder
       mark(fence(math('mn',String(prime.length))),prime[0],prime.at(-1)-prime[0]+1);
     const symbol = identifier(token,at,exponent);
     if (timeAt !== undefined) return row(symbol,call(row(identifier('x',argumentAt),
-      mark(op(';'),separator),identifier('t',timeAt))));
+      mark(op(';'),separator),identifier(timeAxis,timeAt))));
     if (argumentAt !== undefined) return row(symbol,call(identifier('x',argumentAt)));
     return arg ? row(symbol,call(render(arg))) : symbol;
   }
@@ -261,6 +272,8 @@ const saved = new WeakMap();
 export function typeset(target, source, result) {
   let { formula, calls } = result;
   const input = target.parentElement.querySelector('input');
+  if (result.equation?.timeAxis) input.dataset.timeAxis = result.equation.timeAxis;
+  else delete input.dataset.timeAxis;
   if (!saved.has(target)) {
     const refit = () => {
       const current = saved.get(target);
@@ -299,6 +312,11 @@ export function typeset(target, source, result) {
     parts.splice(0, 2);
   }
   const root = math('math', ...parts);
+  for (const el of root.querySelectorAll('[data-close-at]')) {
+    const at = +el.dataset.closeAt;
+    // A closing delimiter supplied by the draft has not been typed yet.
+    if (offsets[at+1] > offsets[at]) el.dataset.after = offsets[at+1];
+  }
   for (const el of root.querySelectorAll('[data-at]')) {
     const at = +el.dataset.at;
     const a = formula ? offsets[at] : 0;
@@ -309,7 +327,11 @@ export function typeset(target, source, result) {
     if (source[a] === ',' && el.textContent === ';') el.textContent = ',';
     if (el.localName === 'mi' && b === a+1 && /[A-Z]/.test(source[a]) &&
         el.textContent === source[a].toLowerCase()) el.textContent = source[a];
-    if (a === b && draft) el.classList.add('placeholder');
+    if (a === b && draft) {
+      el.classList.add('placeholder');
+      // Arguments beyond an auto-inserted separator cannot yet receive input.
+      if (text[at-1] === ';' && offsets[at-1] === a) el.dataset.pending = '';
+    }
   }
   target.replaceChildren(root);
   observer.observe(target);

@@ -67,7 +67,7 @@ export function parseProject(text) {
           check(value && typeof value === 'object' && !Array.isArray(value));
           const sliders = row[type].sliders = {};
           for (const [name,bounds] of Object.entries(value)) {
-            check(type === 'ode' ? /^(initial|boundary)[0-7]$/.test(name) : /^(profile|velocity|left|right)$/.test(name));
+            check(type === 'ode' ? /^(initial|boundary)[0-7]$/.test(name) : /^(profile|velocity|left2?|right2?)$/.test(name));
             check(bounds && validBounds(bounds));
             const { min,max,step,factor } = bounds;
             sliders[name] = { min,max,step };
@@ -78,7 +78,7 @@ export function parseProject(text) {
           }
           continue;
         }
-        check(/^(method|problem|a|b|x0|end|time|profile|velocity|left|right|(initial|boundary|target)[0-7])$/.test(key));
+        check(/^(method|problem|nodes|a|b|x0|end|time|profile|velocity|left2?|right2?|(initial|boundary|target)[0-7])$/.test(key));
         check(typeof value === 'string' && value.length <= 160);
         row[type][key] = value;
       }

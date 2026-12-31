@@ -11,26 +11,68 @@ constexpr double max(double a, double b) noexcept { return a > b ? a : b; }
 constexpr double min(double a, double b) noexcept { return a < b ? a : b; }
 
 // One transferable table per equation. ODEs store (x, y, y') in increasing
-// x, PDEs store the domain followed by rows at equally spaced times.
+// x. PDEs store the domain followed by grid rows. Diffusion also stores
+// each row's time so a short transient can be sampled between frames.
 struct Solution {
     static constexpr unsigned capacity = 3 + (nt+1)*(nx+1);
-    double data[capacity];
+    static constexpr unsigned heat_rows = 1025, heat_stride = nx+2;
+    static constexpr unsigned buffer_size = 3 + heat_rows*heat_stride;
+    double data[buffer_size];
     unsigned length;
-    bool surface;
+    bool surface, spectral, corner_mismatch;
     double time; // negative selects the second plot coordinate
 
     [[nodiscard]] double operator()(double x, double y) const noexcept {
         if (surface) {
             const double a = data[0], b = data[1], end = data[2], t = time < 0 ? y : time;
             if (!(a <= x && x <= b && 0 <= t && t <= end)) return invalid;
-            const double u = (x-a)/(b-a)*nx, v = t/end*nt;
+            const double u = (x-a)/(b-a)*nx;
             const unsigned i = static_cast<unsigned>(min(nx-1,u));
-            const unsigned j = static_cast<unsigned>(min(nt-1,v));
-            const auto row = [&](unsigned k) {
-                const double* z = data + 3 + k*(nx+1) + i;
+            const auto row = [&](const double* z) {
                 return z[0] + (u-i)*(z[1]-z[0]);
             };
-            return (1-(v-j))*row(j) + (v-j)*row(j+1);
+            if (length > capacity) {
+                const double* times = data+3;
+                const unsigned last = (length-3)/heat_stride-1;
+                unsigned lo = 0, hi = last;
+                while (hi-lo > 1) {
+                    const unsigned mid = (lo+hi)/2;
+                    if (times[mid*heat_stride] <= t) lo = mid; else hi = mid;
+                }
+                const double* p = times+lo*heat_stride;
+                if (spectral) {
+                    // Cubic interpolation on the display table keeps the
+                    // off-grid error small for smooth spectral solutions.
+                    const auto value = [&](const double* line) {
+                        // Keep incompatible corner values out of the
+                        // interior interpolation stencil at the initial time.
+                        const unsigned skip = unsigned(corner_mismatch && line == times && x > a && x < b);
+                        const unsigned col = i <= 1+skip ? skip : i >= nx-2-skip ? nx-3-skip : i-1;
+                        const double s = u-col;
+                        const double* z = line+1+col;
+                        return (1-s)*(2-s)*(3-s)*z[0]/6 + s*(2-s)*(3-s)*z[1]/2
+                             - s*(1-s)*(3-s)*z[2]/2 + s*(1-s)*(2-s)*z[3]/6;
+                    };
+                    if (t == p[0]) return value(p);
+                    if (t == p[heat_stride]) return value(p+heat_stride);
+                    const unsigned start = lo == 0 ? 0 : hi == last ? last-3 : lo-1;
+                    const auto at = [&](unsigned j) { return times+(start+j)*heat_stride; };
+                    double sum = 0;
+                    for (unsigned j = 0; j < 4; ++j) {
+                        double weight = 1;
+                        for (unsigned k = 0; k < 4; ++k)
+                            if (k != j) weight *= (t-*at(k))/(*at(j)-*at(k));
+                        sum += weight*value(at(j));
+                    }
+                    return sum;
+                }
+                const double w = (t-p[0])/(p[heat_stride]-p[0]);
+                return (1-w)*row(p+1+i) + w*row(p+heat_stride+1+i);
+            }
+            const double v = t/end*nt;
+            const unsigned j = static_cast<unsigned>(min(nt-1,v));
+            const double* p = data + 3 + j*(nx+1) + i;
+            return (1-(v-j))*row(p) + (v-j)*row(p+nx+1);
         }
         unsigned lo = 0, hi = length/3 - 1;
         if (!(data[0] <= x && x <= data[3*hi])) return invalid;

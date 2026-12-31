@@ -1,4 +1,4 @@
-import { schemes } from 'differential';
+import { schemes, spectralNodes } from 'differential';
 import { conditionNumber } from 'expression';
 import { createRange } from 'sliders';
 
@@ -15,9 +15,10 @@ export function syncEquation(row, host, result, remember, refresh) {
     delete host.dataset.layout;
     return;
   }
-  const { type, family, symbol, order, space, values, inflow } = info;
+  const { type, family, symbol, order, space, values, inflow, timeAxis:t } = info;
   const boundary = values.problem === 'boundary';
-  const layout = [type,family,symbol,order,space,boundary,result.spatial].join();
+  const spectral = values.method === 'spectral';
+  const layout = [type,family,symbol,order,space,boundary,result.spatial,t,spectral].join();
   function change(input, key, value) {
     remember(input.tagName === 'SELECT' ? undefined : input);
     const saved = row[type] ??= {};
@@ -113,11 +114,14 @@ export function syncEquation(row, host, result, remember, refresh) {
     const heading = line('scheme');
     const label = document.createElement('strong');
     label.textContent = type === 'ode' ? 'ОДУ · '+order+'-й порядок' :
-      space ? titles[family] : 'По t · '+order+'-й порядок';
+      space === 4 ? 'УЧП · 4-й порядок по x' : space ? titles[family] : 'По '+t+' · '+order+'-й порядок';
     heading.append(label);
-    dropdown(heading,'method','Схема решения',schemes[family]);
+    dropdown(heading,'method','Схема решения',space === 4 ? schemes.fourth : schemes[family]);
+    if (spectral && type === 'pde') {
+      dropdown(line(),'nodes','Узлы Чебышёва по x',Object.fromEntries(spectralNodes.map(n => [n,'Узлов по x — '+n])));
+    }
     if (type === 'ode' && order > 1)
-      dropdown(line(),'problem','Тип условий',{ initial:'Начальные условия', boundary:'Краевые условия · стрельба' });
+      dropdown(line(),'problem','Тип условий',{ initial:'Начальные условия', boundary:spectral ? 'Краевые условия · коллокация' : 'Краевые условия · стрельба' });
     const domain = line('domain');
     input(domain,'a','a =','Левая граница отрезка');
     input(domain,'b','b =','Правая граница отрезка');
@@ -139,16 +143,19 @@ export function syncEquation(row, host, result, remember, refresh) {
     } else {
       input(domain,'end','T =','Конечное время');
       input(line(),'profile',symbol+'(x, 0) =','Начальный профиль по x',true);
-      if (order === 2) input(line(),'velocity','∂'+symbol+'/∂t (x, 0) =','Начальная скорость по x',true);
+      if (order === 2) input(line(),'velocity','∂'+symbol+'/∂'+t+' (x, 0) =','Начальная скорость по x',true);
       for (const side of space ? ['left','right'] : []) {
         const left = side === 'left';
         const edge = line('edge');
         edge.dataset.side = side;
-        input(edge,side,symbol+'('+(left?'a':'b')+', t) =',(left?'Левая':'Правая')+' граница по времени t',true);
+        input(edge,side,symbol+'('+(left?'a':'b')+', '+t+') =',(left?'Левая':'Правая')+' граница по времени '+t,true);
+        if (space === 4)
+          input(line(),side+'2','∂²'+symbol+'/∂x² ('+(left?'a':'b')+', '+t+') =',
+            'Вторая производная по x '+(left?'слева':'справа'),true);
       }
       if (!result.spatial) {
         const frame = line('time-slice');
-        input(frame,'time','t =','Время среза');
+        input(frame,'time',t+' =','Время среза');
         const slider = document.createElement('input');
         slider.type = 'range';
         slider.setAttribute('aria-label','Выбрать время среза');
@@ -158,13 +165,24 @@ export function syncEquation(row, host, result, remember, refresh) {
         frame.append(slider);
       }
       const help = document.createElement('small');
-      help.textContent = result.spatial ? 'По второй оси — время t, высота — '+symbol+'(x, t)' :
-        'Срез при 0 ≤ t ≤ T. В 3D видна вся поверхность.';
+      help.textContent = result.spatial ? 'По второй оси — время '+t+', высота — '+symbol+'(x, '+t+')' :
+        'Срез при 0 ≤ '+t+' ≤ T. В 3D видна вся поверхность.';
       host.append(help);
+      if (family === 'heat' || space === 4) {
+        const zero = document.createElement('small');
+        zero.className = 'zero-solution';
+        zero.textContent = 'Решение равно нулю. Попробуйте задать начальный профиль cos(pi*x/4) на отрезке [−2, 2].';
+        host.append(zero);
+      }
       const notice = document.createElement('small');
       notice.className = 'corner-mismatch';
-      notice.textContent = 'При t = 0 условия на границе расходятся. В угловых точках взяты граничные значения.';
+      notice.textContent = 'При '+t+' = 0 условия на границе расходятся. В угловых точках взяты граничные значения.';
       host.append(notice);
+      if (spectral) {
+        const hint = document.createElement('small');
+        hint.textContent = 'Для гладких профилей. При скачках возможны колебания. Сравните решение при разном числе узлов.';
+        host.append(hint);
+      }
     }
   }
   for (const el of host.querySelectorAll('.integral [name]')) {
@@ -178,6 +196,8 @@ export function syncEquation(row, host, result, remember, refresh) {
   }
   const notice = host.querySelector('.corner-mismatch');
   if (notice) notice.hidden = !info.cornerMismatch;
+  const zero = host.querySelector('.zero-solution');
+  if (zero) zero.hidden = !info.zeroSolution;
   const slider = host.querySelector('.time-slice input[type=range]');
   if (slider) {
     slider.disabled = !info.end;

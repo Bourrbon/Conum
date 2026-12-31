@@ -42,5 +42,5 @@ export function hydrateIcons(root) {
   root.querySelectorAll('[data-icon]').forEach(node => {
     node.outerHTML = icon(node.dataset.icon);
   });
-  root.querySelectorAll('button[title]').forEach(button => button.setAttribute('aria-label', button.title));
+  root.querySelectorAll('button[title]:not([aria-label])').forEach(button => button.setAttribute('aria-label', button.title));
 }

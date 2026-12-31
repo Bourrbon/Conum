@@ -96,11 +96,11 @@ function separators(text) {
   }
   // Keep comma separators in unfinished calls for the live formula editor.
   for (const pending of stack) for (const j of pending ?? []) chars[j] = ';';
-  return chars.join('').replace(/(x\s*),(?=\s*t\s*\))/g,'$1;').replaceAll(',', '.');
+  return chars.join('').replace(/(x\s*),(?=\s*[ty]\s*\))/g,'$1;').replaceAll(',', '.');
 }
 
 const aliases = { '−':'-', '–':'-', '—':'-', '·':'*', '⋅':'*', '×':'*', '÷':'/', '**':'^',
-  '²':'^2', '³':'^3', 'π':'pi', '∞':'inf', '√':'sqrt', 'х':'x', 'у':'y', arctg:'arctan', ctg:'cot', tg:'tan', '∫':'int',
+  '²':'^2', '³':'^3', '⁴':'^4', 'π':'pi', '∞':'inf', '√':'sqrt', 'х':'x', 'у':'y', arctg:'arctan', ctg:'cot', tg:'tan', '∫':'int',
   integral:'int', '∑':'sum', 'σ':'sum', 'γ':'gamma', 'ₙ':'_n', '<=':'≤', '″':"''", '‴':"'''", '′':"'", '’':"'" };
 
 // For the editor, map boundaries in normalized tokens back to UTF-16 offsets
@@ -109,7 +109,7 @@ export function normalize(source, offsets) {
   const raw = source.trim().toLowerCase().replaceAll('[','{').replaceAll(']','}');
   const start = source.length - source.trimStart().length;
   let prev = 0;
-  const text = raw.replace(/[−–—·⋅×÷²³π∞√ху∫∑σγₙ′’″‴]|\*\*|arctg|ctg|tg|integral(?=\s*\()|d\s*\/\s*d[xyz](?=\s*\()|<=|_\{(?:\d+|[a-z]\d*)\}|[₀-₉]+/g,
+  const text = raw.replace(/[−–—·⋅×÷²³⁴π∞√ху∫∑σγₙ′’″‴]|\*\*|arctg|ctg|tg|integral(?=\s*\()|d\s*\/\s*d[xyzt](?=\s*\()|<=|_\{(?:\d+|[a-z]\d*)\}|[₀-₉]+/g,
     (part, at) => {
       const replacement = aliases[part] ?? (part[0] === 'd' ? 'd/d' + part.at(-1) :
         part[0] === '_' ? '_' + part.slice(2, -1) : '_' + [...part].map(c => subdigits.indexOf(c)).join(''));
@@ -159,7 +159,7 @@ const pattern = new RegExp(
 const numeric = part => /^[\d.]/.test(part);
 
 const complexPattern = new RegExp('conjugate|conj|overline|arg|re|im|' + pattern.source, 'g');
-const equationPattern = new RegExp(leibniz.source + '|' + pattern.source, 'g');
+const equationPattern = new RegExp(leibniz.source + '|d/dt(?=\\s*\\()|' + pattern.source, 'g');
 export const tokenLimit = 240;
 function tokenize(source, positions, offset = 0, draft = false, complex = false, equation = false) {
   const tokens = [];
@@ -248,14 +248,16 @@ function parseRow(text, functionNames, spatial = false, draft = false, equation,
     }
     function calculus(token) {
       const integrate = token === 'int';
+      const alias = token.startsWith('d/d');
+      const aliasAxisAt = alias ? positions[index-1]+3 : undefined;
       const integral = integrate ? integralCount++ : undefined;
       index++;
       const separators = separatorsAtLevel(), end = separators[0];
       const candidate = separators.length ? tokens[end + 1] : undefined;
-      const alias = token.startsWith('d/d');
       // A lone second argument is a point unless it names a coordinate
       // or a parameter written in the body.
-      const namedAxis = coordinate(candidate) || (parameter(candidate) && tokens.slice(index,end).includes(candidate));
+      const namedAxis = coordinate(candidate) || (equation?.timeAxis && candidate === equation.timeAxis) ||
+        (parameter(candidate) && tokens.slice(index,end).includes(candidate));
       // Keep diff(expr; variable; point) backward compatible. diffn has
       // an order argument before the optional evaluation point.
       const ordered = token === 'diffn' || (token === 'diff' && separators.length === 3);
@@ -279,21 +281,37 @@ function parseRow(text, functionNames, spatial = false, draft = false, equation,
       for (const name of axes) outer.add(name);
       axes = outer;
       if (explicit) index += 2;
-      const scope = { body, binder, binderAt: explicit ? positions[end + 1] : undefined };
+      const scope = { body, binder, alias, binderAt: explicit ? positions[end + 1] : aliasAxisAt };
       if (!integrate) {
         let arg, order;
         if (ordered) {
           if (tokens[index++] !== ';') throw Error('Укажите порядок производной, например diffn(x^3; x; 2)');
           order = expression();
         }
-        if (tokens[index] === ')') {
+        const atPoint = tokens[index] !== ')';
+        if (!atPoint) {
           index++;
-          arg = variable(binder);
+          arg = binder === equation?.timeAxis ? implicitAxis('y') : variable(binder);
         } else {
           if (tokens[index++] !== ';') throw Error('Пример производной в точке — diff(y^2; y; 3)');
           arg = group();
         }
-        return { ...scope, token: ordered ? token : 'diff', op: derivative, partial, arg, order };
+        const call = { ...scope, token: ordered ? token : 'diff', op: derivative, partial, arg, order };
+        if (equation?.timeAxis && (body.op === stateOp || body.spatialOrder)) {
+          if (atPoint) throw Error('Для второй производной в уравнении используйте diffn('+equation.symbol+'; x; 2)');
+          const x = binder === 'x';
+          if ((!x && binder !== equation.timeAxis) || (x ? body.value : body.spatialOrder))
+            throw Error('В уравнении используйте производные по x или по '+equation.timeAxis+' без смешанных производных');
+          const n = (body.spatialOrder ?? body.value) + (order ? order.value : 1);
+          if ((order && (order.op !== 0 || !(order.value > 0))) || !Number.isInteger(n) || n < 1 || n > (x ? 4 : 2))
+            throw Error('Для УЧП доступны порядки 1, 2 или 4 по x и до 2 по времени');
+          // Nested calls such as diff(diff(u;x);x) add to the inner order.
+          const key = x ? 'space' : 'order';
+          equation[key] = Math.max(equation[key],n);
+          const operand = x ? { spatialOrder:n } : { op:stateOp, value:n };
+          return { ...operand, display:{ ...call, partial:true } };
+        }
+        return call;
       }
       const limit = () => {
         if (tokens[index++] !== ';') throw Error('Укажите оба предела, например int(x^2; 0; 1)');
@@ -385,7 +403,7 @@ function parseRow(text, functionNames, spatial = false, draft = false, equation,
         while (tokens[index] === "'") prime.push(positions[index++]);
         node = { op:stateOp, value:prime.length, prime:prime.length ? prime : undefined };
         const pde = equation.type === 'pde';
-        const explicit = pde ? tokens[index+2] === ';' && tokens[index+3] === 't' && tokens[index+4] === ')' :
+        const explicit = pde ? tokens[index+2] === ';' && tokens[index+3] === equation.timeAxis && tokens[index+4] === ')' :
           tokens[index+2] === ')';
         if (explicit && tokens[index] === '(' && tokens[index+1] === 'x') {
           node.argumentAt = positions[index+1];
@@ -393,14 +411,15 @@ function parseRow(text, functionNames, spatial = false, draft = false, equation,
           if (pde) {
             node.separator = positions[index+2];
             node.timeAt = positions[index+3];
+            node.timeAxis = equation.timeAxis;
           }
           index += pde ? 5 : 3;
           node.close = positions[index-1];
         }
-      } else if (token === 't' && (equation?.type === 'pde' || fieldAxis === 't')) {
+      } else if (token === equation?.timeAxis || (fieldAxis && fieldAxis !== 'x' && token === fieldAxis)) {
         node = implicitAxis('y');
       } else if ((equation || fieldAxis) && (token === 'y' || token === 'z' && spatial)) {
-        throw Error('Укажите '+(fieldAxis ?? (equation.type === 'pde' ? 'x, t' : 'x'))+' как независимую переменную');
+        throw Error('Укажите '+(fieldAxis ?? (equation?.timeAxis ? 'x, '+equation.timeAxis : 'x'))+' как независимую переменную');
       } else if (numeric(token)) node = { op: 0, value: +token };
       else if (token === 'inf' || token === 'infinity')
         throw Error('∞ можно указать только как отдельный предел интегрирования');
@@ -467,7 +486,7 @@ function parseRow(text, functionNames, spatial = false, draft = false, equation,
       node.at ??= at;
       if (token !== '(' && token !== '{' && token !== '-' && token !== '+' &&
           (token === '|' || tokens[first + 1] === '(' || node.prime) &&
-          (node.body || node.args || node.arg?.token !== undefined)) {
+          (node.body || node.display || node.args || node.arg?.token !== undefined)) {
         node.open = positions[first + (node.prime ? 1 + node.prime.length : token === '|' ? 0 : 1)];
         node.close = positions[index - 1];
       }
@@ -604,7 +623,9 @@ export function draftFormula(text, offsets, names, spatial) {
     else if (expectsOperand()) insert('□', at);
     const call = stack.pop();
     if (call) {
-      const required = call.name === 'sum' ? 4 : ['int','approx'].includes(call.name) ? 3 : call.name === 'solve' ? 2 : 1;
+      const required = call.name === 'sum' ? 4 : ['int','approx'].includes(call.name) ? 3 :
+        call.name === 'diffn' ? (call.count === 1 && /;\s*[xytz]\s*$/.test(draft) ? 3 : 2) :
+        call.name === 'solve' ? 2 : 1;
       for (let j = call.count+1; j < required; ++j) insert(';□', at);
     }
     previous = ')';
@@ -613,7 +634,7 @@ export function draftFormula(text, offsets, names, spatial) {
     const c = text[i];
     if ('*/^'.includes(c) && expectsOperand()) insert('□', i);
     if (previous === '_' && !/[a-z\d)]/.test(c)) insert('□', i);
-    if (c === '(') stack.push({ name: draft.match(/(sum|int|approx|solve)\s*$/)?.[1], count: 0 });
+    if (c === '(') stack.push({ name: draft.match(/(sum|int|approx|solve|diffn)\s*$/)?.[1], count: 0 });
     if (c === '{') stack.push({ vector: true, count: 0 });
     if (c === ')' || c === '}') finish(i);
     if (c === ';' && stack.length) {
@@ -1101,14 +1122,13 @@ export function solveRows(sources, evaluate, options = [], spatial = false) {
     if (!text) return { kind: 'empty' };
     let equation;
     try {
-      if (!complex) {
-        const info = equationInfo(text,functionNames);
-        if (info) equation = settingsFor(info, options[index]);
-      }
+      if (!complex) equation = equationInfo(text,functionNames);
       const row = parseRow(text, functionNames, spatial, false, equation);
+      if (equation) row.equation = settingsFor(equation, options[index]);
       row.options = options[index];
       return row;
-    } catch (err) { return { kind: 'error', error: err.message, functionNames, spatial, equation }; }
+    } catch (err) { return { kind: 'error', error: err.message, functionNames, spatial,
+      equation: equation && settingsFor(equation,options[index]) }; }
   }
   // Propagate the full signature through forward references. An alias can
   // gain a second axis without changing the number of named functions.

@@ -12,15 +12,17 @@ const view = { width: 900, height: 630, scale: 60, ox: 450, oy: 315 };
 const value = (source, x = 0) => kernel.evaluate(compile(source), x);
 const sample = (source, options) => kernel.sample(compile(source), { ...view, ...options });
 
-test('orbiting keeps the projected scale and center fixed and the whole cube visible', () => {
+test('orbiting keeps the projected scale and center fixed and fits the measured mesh extent', () => {
   for (const [width,height] of [[1200,650],[360,720]]) {
     for (const mode of [{},{complex:true},{complex:true,realImag:true}]) {
       const viewport = { width, height, ...mode };
       const orbit = { zoom: 2, focus: [1,-2,.5] };
-      const start = projection(viewport, { ...orbit, yaw: .65, pitch: .78 });
+      // A mesh reaching the upper corners passes its full radius to projection.
+      const top = Math.sqrt(3);
+      const start = projection(viewport, { ...orbit, yaw: .65, pitch: .78 }, top);
       for (const yaw of [0, Math.PI/4, 2.4, -1.5]) {
         for (const pitch of [-1.56, 0, Math.atan(Math.SQRT2), 1.56]) {
-          const v = projection(viewport, { ...orbit, yaw, pitch });
+          const v = projection(viewport, { ...orbit, yaw, pitch }, top);
           assert.equal(v.scale, start.scale);
           assert.deepEqual(v.xy(0,0,0), start.xy(0,0,0));
           assert.deepEqual(v.centers, start.centers);
@@ -508,7 +510,8 @@ test('complex trig inverses and derivatives compose on both sides of the cuts', 
   for (const [source, re, im] of [
     ['acosh(-2)',Math.acosh(2),Math.PI], ['acosh(0)',0,Math.PI/2],
     ['asinh(i)',0,Math.PI/2], ['atanh(i)',0,Math.PI/4], ['acot(-1)',3*Math.PI/4,0],
-    ['atanh(2)',Math.atanh(.5),-Math.PI/2], ['acoth(2)',Math.atanh(.5),0],
+    ['atanh(2)',Math.atanh(.5),Math.PI/2], ['atanh(2-1e-12i)',Math.atanh(.5),-Math.PI/2],
+    ['acoth(2)',Math.atanh(.5),0],
   ]) {
     const [row] = complex(source);
     near(row.value.re ?? row.value,re);
@@ -667,7 +670,8 @@ test('complex meshes use modulus on the vertical scale and a cyclic phase palett
   near(hit.coords[0],1,1e-6);
   near(hit.coords[2],1,1e-6);
   const pole = kernel.surface(reciprocal.code, 2, false, true);
-  assert.equal(pickSurface(v,[{curve:reciprocal,mesh:pole}],{x:450,y:315}),undefined);
+  const [px,py] = v.xy(0,0,0);
+  assert.equal(pickSurface(v,[{curve:reciprocal,mesh:pole}],{x:px,y:py}),undefined);
   assert.deepEqual(phaseColor(-Math.PI),phaseColor(Math.PI));
   assert.deepEqual(phaseColor(-Math.PI+1e-6),phaseColor(Math.PI-1e-6));
   assert.notDeepEqual(phaseColor(0),phaseColor(Math.PI));
@@ -1074,6 +1078,11 @@ test('timings survive unrelated edits and are invalidated by bounds, methods and
   assert.notStrictEqual(measure(2, 2, '2'), second);
 });
 
+test('nested derivatives use the higher-order evaluator', () => {
+  near(value('diff(diff(x))',2),0);
+  near(value('diff(diff(x^3))',2),12);
+});
+
 test('first derivatives in wasm, including composition, powers, and undefined points', () => {
   for (const [s, x, expected] of [
     ['x^3', -2, 12], ['x^2', 0, 0], ['2^x', 2, 4*Math.LN2], ['x^x', 2, 4*(1+Math.LN2)],
@@ -1178,7 +1187,7 @@ test('invalid methods, settings, scoped expressions and malformed blocks are rej
     {method:'midpoint',intervals:1e6}, {method:'midpoint', intervals:2.5}, {method:'invalid'},
     {method:'kronrod',tolerance:0}, {method:'kronrod',tolerance:1}])
     assert.throws(() => compile('int(x;0;1)', [options]));
-  for (const s of ['int(x;0)','int(x;0;)','int(;0;1)','int(y;xy;0;1)','diff(y;2;3)','diff(diff(x))',
+  for (const s of ['int(x;0)','int(x;0;)','int(;0;1)','int(y;xy;0;1)','diff(y;2;3)',
     'int(int(x;0;x);0;1)', 'diff(x;1;2)', "f'(1)"]) assert.equal(solve(s)[0].kind, 'error', s);
   for (const code of [[37,0], [1,0,29,1,37,1], [0,2,29,1], [1,0,29,1,3,0], [1,0,30,1,1,0], [1,0,29,NaN,1,0],
     [1,0,29,2.5,1,0,7,0,7,0], [1,0,29,3,1,0,29,1,1,0], [1,0,34,1,1,0]])
@@ -1410,5 +1419,6 @@ test('grid stays readable across zoom levels', () => {
     assert.ok(spacing >= 46.99 && spacing <= 118);
   }
   assert.equal(formatNumber(0.1+0.2, 1), '0.3');
-  assert.equal(formatNumber(-1e-17), '0');
+  assert.equal(formatNumber(-0), '0');
+  assert.equal(formatNumber(-1e-17), '−1e−17');
 });

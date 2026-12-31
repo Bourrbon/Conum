@@ -4,15 +4,15 @@ export async function createKernel(bytes) {
   const instructions = new Float64Array(wasm.memory.buffer, wasm.program(), wasm.programCapacity() * 2);
   const output = new Float32Array(wasm.memory.buffer, wasm.segments(), wasm.segmentCapacity() * 4);
   const nx = wasm.spaceSteps(), nt = wasm.timeSteps();
-  const table = new Float64Array(wasm.memory.buffer, wasm.solution(), 3+(nx+1)*(nt+1));
-  const conditions = new Float64Array(wasm.memory.buffer, wasm.conditions(), 2*(nx+nt+2));
+  const table = new Float64Array(wasm.memory.buffer, wasm.solution(), wasm.solutionCapacity());
+  const conditions = new Float64Array(wasm.memory.buffer, wasm.conditions(), 2*(nx+1)+4*(nt+1));
   let selected, complexProgram;
   function select(code, complex = false) {
     if (selected === code && complexProgram === complex && code) return;
     if (!complex && code?.samples instanceof Float64Array) {
       selected = undefined;
       table.set(code.samples);
-      if (!wasm.selectSolution(code.samples.length, code.grid, code.time))
+      if (!wasm.selectSolution(code.samples.length, code.grid, code.time, code.spectral, code.cornerMismatch))
         throw new RangeError('Некорректная таблица решения');
       selected = code;
       complexProgram = false;
@@ -33,7 +33,7 @@ export async function createKernel(bytes) {
     return wasm.evaluate(x, y, z);
   }
   evaluate.equation = ({ rhs, order, method, a, b, x0, end, speed = 0, diffusion = 0,
-    initial, profiles, endpointOnly }) => {
+    initial, profiles, endpointOnly, targets, boundary, nodes, bending = 0 }) => {
     const grid = !!profiles;
     let cornerMismatch = false;
     if (grid) {
@@ -41,29 +41,41 @@ export async function createKernel(bytes) {
       conditions.fill(0);
       let offset = 0;
       for (const [i, code] of profiles.entries()) {
-        const n = i < 2 ? nx : nt;
+        const n = i < 2 ? (nodes ? nodes-1 : nx) : nt;
         if (code) for (let j = 0; j <= n; ++j) {
-          const x = j === n ? b : a+(b-a)*j/n;
+          const unit = nodes && i < 2 && 2*j !== n ? .5*(1-Math.cos(Math.PI*j/n)) : j/n;
+          const x = j === n ? b : a+(b-a)*unit;
           const value = i < 2 ? evaluate(code,x) : evaluate(code,0,end*(j/n));
           if (!Number.isFinite(value)) throw Error('Условие не определено на всём отрезке');
           conditions[offset+j] = value;
-          if (!j && i >= 2) {
-            const start = conditions[i === 2 ? 0 : nx];
+          if (!j && (i === 2 || i === 3)) {
+            const start = conditions[i === 2 ? 0 : nodes ? nodes-1 : nx];
             if (Math.abs(start-value) > 1e-10*(1+Math.abs(start))) cornerMismatch = true;
           }
         }
-        offset += n+1;
+        offset += (i < 2 ? nx : nt)+1;
       }
-    } else conditions.set(initial);
+    } else if (initial) conditions.set(initial);
+    else {
+      conditions.set(boundary);
+      conditions.set(targets.map(id => (id[0] === 'b' ? order : 0)+Number(id[1])),nx+1);
+    }
     selected = undefined;
     instructions.set(rhs);
     const stationary = !rhs.some((op,i) => !(i%2) && (op === 28 || op === 61));
-    const size = wasm.solveEquation(rhs.length/2,order,method,a,b,grid ? end : x0,speed,diffusion,stationary);
+    const size = wasm.solveEquation(rhs.length/2,order,method,a,b,grid ? end : x0 ?? a,speed,diffusion,stationary,
+      nodes ? nodes-1 : 0,bending,!!targets && !initial);
+    if (size === -5) throw Error('Недостаточно узлов Чебышёва для этого решения. Уменьшите отрезок или смените схему.');
+    if (size === -4) throw Error('Коллокация не сошлась. Проверьте условия или уменьшите интервал расчёта.');
     if (size === -3) throw Error('Проверьте формулу уравнения и порядок производных');
     if (size === -2) throw Error('Превышен лимит шагов. Уменьшите интервал или время расчёта.');
     if (size <= 0) throw Error('Решение не определено или расходится. Проверьте условия и интервал.');
     if (endpointOnly) return conditions.slice(0,order);
-    return { samples: table.slice(0,size), grid, time: -1, cornerMismatch };
+    const samples = table.slice(0,size);
+    // Adaptive diffusion rows start with a time stamp, even for u = 0.
+    const zeroSolution = grid && size > 3+(nx+1)*(nt+1) &&
+      !samples.subarray(3).some((value,i) => i%(nx+2) !== 0 && value !== 0);
+    return { samples, grid, spectral:!!nodes, time: -1, cornerMismatch, zeroSolution };
   };
   evaluate.approximate = (code, a, b, axis, op, parameter, center) => {
     select(code);

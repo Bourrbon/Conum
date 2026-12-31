@@ -61,7 +61,7 @@ function activeCurves() {
     if (state.mode !== '2d' && !state.section && result?.code && row.transparency === 100) continue;
     if (row.visible && (result?.code || result?.interval || result?.drawable)) curves.push({
       data: result.data, matrix: result.kind === 'matrix', projections: row.projections,
-      interval: result.interval,
+      interval: result.interval, timeAxis: result.equation?.timeAxis,
       opacity: (100 - (row.transparency ?? 0)) / 100,
       color: curveColor(row.color), width: row.width, lineType: row.lineType,
       code: result.code, implicit: result.kind === 'implicit' || state.section?.axis === 2,
@@ -245,6 +245,16 @@ $('#pde-demo').onclick = () => {
   next.rows = [makeRow(0,'df/dt = -2.5df/dx + x^5')];
   next.rows[0].pde = { profile:'cos(pi*x/4)', end:'1.5' };
   next.orbit = { ...next.orbit, zoom:2.3, focus:[0,.75,-1], zoomZ:1.25 };
+  remember();
+  load(next);
+};
+$('#beam-demo').onclick = () => {
+  const next = project();
+  next.title = 'Колебания балки в 3D';
+  next.mode = '3d';
+  next.rows = [makeRow(0,'d2u/dt2 = -4d4u/dx4')];
+  next.rows[0].pde = { method:'spectral', profile:'cos(pi*x/4)+0.25sin(pi*x/2)', end:'4' };
+  next.orbit = { ...next.orbit, zoom:2.1, focus:[0,2,0] };
   remember();
   load(next);
 };

@@ -5,13 +5,13 @@
 namespace conum::differential {
 
 // u_t = D u_xx - c u_x + s(x,t,u), or u_tt = D u_xx + s(x,t,u,u_t).
-// Take internal steps independently of the 129 snapshots used for plotting.
-enum class Scheme { characteristics, upwind, crank_nicolson, backward_euler, verlet, rk4 };
+// Take internal steps independently of the 129 boundary samples.
+enum class Scheme { characteristics, upwind, crank_nicolson, backward_euler, verlet, rk4, rannacher };
 using Line = double[nx+1];
 
 struct Conditions {
     Line initial, velocity;
-    double left[nt+1], right[nt+1];
+    double left[nt+1], right[nt+1], left2[nt+1], right2[nt+1];
 };
 
 // Cubic interpolation through four neighbouring grid values.
@@ -60,17 +60,135 @@ int transport(Function source, double* table, const Conditions& given, double a,
     return static_cast<int>(Solution::capacity);
 }
 
+// Adaptive theta method for diffusion. Keep the 129 output times for the
+// boundary data, but retain extra profiles where the solution changes rapidly.
+template<class Function>
+int heat(Function source, double* table, const Conditions& given, Scheme method,
+         double a, double b, double end, double c, double d, bool stationary) noexcept {
+    const double dx = (b-a)/nx, frame = end/nt;
+    if (!(dx > 0 && frame > 0 && d > 0)) return -2;
+    const double limit = c == 0 ? frame : min(frame,dx/abs(c));
+    Line u{}, full{}, half{}, fine{}, fixed{}, inv{}, upper{}, base{}, start_source{};
+    const auto forcing = [&](unsigned i, double t, double value) {
+        const double state[]{value,0};
+        return source(a+dx*i,t,state);
+    };
+    bool homogeneous = stationary;
+    for (unsigned i = 1; i < nx; ++i) {
+        u[i] = given.initial[i];
+        if (stationary) {
+            fixed[i] = forcing(i,0,0);
+            if (fixed[i] != 0) homogeneous = false;
+        }
+    }
+    u[0] = given.left[0];
+    u[nx] = given.right[0];
+    unsigned rows = 0, accepted = 0, attempts = 0;
+    const auto save = [&](double t) {
+        double* row = table+3+rows++*Solution::heat_stride;
+        row[0] = t;
+        for (unsigned i = 0; i <= nx; ++i) row[i+1] = u[i];
+    };
+    save(0);
+
+    // First-order Euler typically needs more refinements. A cached source
+    // makes these steps cheap (no expression evaluation in the time loop).
+    const unsigned max_attempts = stationary && method == Scheme::backward_euler ? 16384 : 8192;
+    // Resolve the initial cell diffusion time even for a very long run.
+    double t = 0, h = min(limit,dx*dx/d);
+    for (unsigned j = 0; j < nt; ++j) {
+        const double from = frame*j, target = frame*(j+1);
+        // Preserve the sign of very small decaying modes. A fixed absolute
+        // tolerance would let roundoff oscillations create spurious roots.
+        const bool decay = homogeneous && given.left[j] == 0 && given.left[j+1] == 0 &&
+                           given.right[j] == 0 && given.right[j+1] == 0;
+        const double absolute = decay && method != Scheme::backward_euler ? 1e-32 : 1e-12;
+        while (t < target) {
+            if (++attempts > max_attempts) return -2;
+            const double to = target-t <= h*(1+1e-12) ? target : t+h;
+            const double dt = to-t;
+            if (!(dt > 0 && dt*.5 > 0)) return -2;
+            // Each accepted interval uses two half steps. The first two
+            // Rannacher intervals thus give exactly four Euler half steps.
+            const bool euler = method == Scheme::backward_euler ||
+                               (method == Scheme::rannacher && accepted < 2);
+            const double theta = euler ? 1 : .5;
+            const auto advance = [&](const Line& in, Line& out, double time, double step,
+                                     double finish, bool factor) {
+                const double w = (finish-from)/frame;
+                const auto edge = [&](const double* values) {
+                    return finish == target ? values[j+1] : (1-w)*values[j]+w*values[j+1];
+                };
+                out[0] = edge(given.left);
+                out[nx] = edge(given.right);
+                // Centred differences, upwind at large cell Peclet numbers.
+                const double r = step*d/(dx*dx), p = step*c/(2*dx);
+                const double low = max(r,abs(p))+p, high = max(r,abs(p))-p;
+                const double diagonal = 1+theta*(low+high);
+                for (unsigned i = 1; i < nx; ++i) {
+                    if (factor) {
+                        inv[i] = 1/(diagonal-theta*low*upper[i-1]);
+                        upper[i] = theta*high*inv[i];
+                    }
+                    start_source[i] = stationary ? fixed[i] : forcing(i,time,in[i]);
+                    base[i] = in[i]+(1-theta)*(low*(in[i-1]-in[i])+high*(in[i+1]-in[i])) +
+                              step*start_source[i];
+                }
+                // Predict the end state for a time- or state-dependent source.
+                for (unsigned pass = 0; pass < (stationary ? 1u : 2u); ++pass) {
+                    for (unsigned i = 1; i < nx; ++i) {
+                        const double correction = pass ?
+                            theta*step*(forcing(i,finish,out[i])-start_source[i]) : 0;
+                        out[i] = (base[i]+correction+theta*low*out[i-1])*inv[i];
+                    }
+                    for (unsigned i = nx-1; i > 0; --i) out[i] += upper[i]*out[i+1];
+                }
+            };
+            const double mid = t+.5*dt;
+            advance(u,full,t,dt,to,true);
+            advance(u,half,t,.5*dt,mid,true);
+            advance(half,fine,mid,.5*dt,to,false);
+
+            // Step doubling estimates the error in the refined result by
+            // dividing the discrepancy by 2^order-1. Rejected trials never
+            // change u, the output grid, or the Rannacher startup counter.
+            double delta = 0, scale = 0, change = 0;
+            const double* last = table+4+(rows-1)*Solution::heat_stride;
+            for (unsigned i = 0; i <= nx; ++i) {
+                if (!__builtin_isfinite(full[i]) || !__builtin_isfinite(fine[i])) return -1;
+                delta = max(delta,abs(fine[i]-full[i]));
+                scale = max(scale,max(abs(u[i]),abs(fine[i])));
+                change = max(change,abs(fine[i]-last[i]));
+            }
+            const double relative = method == Scheme::backward_euler ? 2e-5 : 2e-6;
+            const double error = delta/((euler ? 1 : 3)*(absolute+relative*scale));
+            const double factor = error < 1e-4 ? 4 :
+                max(.1,min(4,.9*math::pow(error,euler ? -.5 : -1./3)));
+            h = min(limit,dt*factor);
+            if (error > 1) continue;
+            ++accepted;
+            t = to;
+            for (unsigned i = 0; i <= nx; ++i) u[i] = fine[i];
+            // Reserve room for every remaining output frame, including T.
+            if (t == target || (rows+(nt-j) < Solution::heat_rows && change > .02*scale))
+                save(t);
+        }
+    }
+    return static_cast<int>(3+rows*Solution::heat_stride);
+}
+
 template<class Function>
 int evolve(Function source, double* table, const Conditions& given, Scheme method,
            double a, double b, double end, double c, double d, bool stationary_source) noexcept {
     using enum Scheme;
     const bool wave = method == verlet || method == rk4;
-    const bool diffusion = method == crank_nicolson || method == backward_euler;
     const bool left = d > 0 || c > 0;
     const bool right = d > 0 || c < 0;
     const unsigned begin = unsigned(left), last = nx-unsigned(right);
     const double dx = (b-a)/nx, frame = end/nt;
     table[0] = a; table[1] = b; table[2] = end;
+    if (method == crank_nicolson || method == backward_euler || method == rannacher)
+        return heat(source,table,given,method,a,b,end,c,d,stationary_source);
     if (method == characteristics && stationary_source && abs(c)*end > 1e-6*(b-a))
         return transport(source,table,given,a,b,end,c);
     const double rate = wave ? __builtin_sqrt(d) : abs(c);
@@ -79,7 +197,7 @@ int evolve(Function source, double* table, const Conditions& given, Scheme metho
     if (!(steps <= 64 && dx > 0 && frame > 0)) return -2;
     const unsigned substeps = static_cast<unsigned>(steps);
     const double h = frame/steps;
-    Line u{}, v{}, next{}, work{}, upper{}, old{};
+    Line u{}, v{}, next{};
     for (unsigned i = 0; i <= nx; ++i) {
         u[i] = given.initial[i];
         v[i] = given.velocity[i];
@@ -89,18 +207,6 @@ int evolve(Function source, double* table, const Conditions& given, Scheme metho
         const double state[]{value,speed};
         return source(position,time,state);
     };
-    // Centred spatial differences, switching to upwind for large cell
-    // Peclet numbers to keep the implicit tridiagonal matrix monotone.
-    const double theta = method == backward_euler ? 1 : .5;
-    const double r = h*d/(dx*dx), p = h*c/(2*dx);
-    const double low = max(r,abs(p))+p, high = max(r,abs(p))-p;
-    const double diagonal = 1+theta*(low+high);
-    if (diffusion) {
-        for (unsigned i = 1; i < nx; ++i) {
-            work[i] = 1/(diagonal-theta*low*upper[i-1]);
-            upper[i] = theta*high*work[i];
-        }
-    }
     for (unsigned j = 0; j <= nt; ++j) {
         if (left) u[0] = given.left[j];
         if (right) u[nx] = given.right[j];
@@ -114,20 +220,7 @@ int evolve(Function source, double* table, const Conditions& given, Scheme metho
             };
             if (left) next[0] = boundary(given.left,1);
             if (right) next[nx] = boundary(given.right,1);
-            if (diffusion) {
-                // Factor once, then use forward elimination and back substitution.
-                // A predictor supplies the end-of-step source for nonlinear s.
-                for (unsigned i = 1; i < nx; ++i)
-                    old[i] = u[i]+(1-theta)*(low*(u[i-1]-u[i])+high*(u[i+1]-u[i])) +
-                             h*forcing(x(i),t,u[i]);
-                for (unsigned pass = 0; pass < (method == crank_nicolson ? 2u : 1u); ++pass) {
-                    for (unsigned i = 1; i < nx; ++i) {
-                        const double correction = pass ? .5*h*(forcing(x(i),t+h,next[i])-forcing(x(i),t,u[i])) : 0;
-                        next[i] = (old[i]+correction+theta*low*next[i-1])*work[i];
-                    }
-                    for (unsigned i = nx-1; i > 0; --i) next[i] += upper[i]*next[i+1];
-                }
-            } else if (wave) {
+            if (wave) {
                 const auto acceleration = [&](const Line& w, unsigned i, double time, double velocity) {
                     const double laplacian = d > 0 ? ((w[i-1]-w[i])+(w[i+1]-w[i]))/(dx*dx) : 0;
                     return d*laplacian+forcing(x(i),time,w[i],velocity);
@@ -139,7 +232,7 @@ int evolve(Function source, double* table, const Conditions& given, Scheme metho
                     }
                     for (unsigned i = begin; i <= last; ++i) v[i] += .5*h*acceleration(next,i,t+h,v[i]);
                 } else {
-                    Line velocity{}, stage{}, change{};
+                    Line velocity{}, stage{}, change{}, work{};
                     for (unsigned i = begin; i <= last; ++i) {
                         stage[i] = next[i] = u[i];
                         velocity[i] = change[i] = v[i];
