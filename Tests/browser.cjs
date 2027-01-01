@@ -8,8 +8,8 @@ const path = require('node:path');
 const url = pathToFileURL(path.resolve(__dirname, '../index.html')).href;
 const errors = [];
 
-async function open(browser, fallback = false) {
-  const page = await browser.newPage({ viewport: { width: 1366, height: 768 }, colorScheme: 'dark' });
+async function open(browser, fallback = false, options = {}) {
+  const page = await browser.newPage({ viewport: { width: 1366, height: 768 }, colorScheme: 'dark', ...options });
   page.on('pageerror', err => errors.push(err.message));
   page.on('console', msg => {
     if (msg.type() === 'error') errors.push(msg.text().slice(0, 300));
@@ -28,12 +28,85 @@ async function showKeyboard(page) {
   assert.equal(await page.getAttribute('#toggle-keys', 'aria-expanded'), 'true');
 }
 
+async function checkExamples(browser) {
+  const page = await open(browser);
+  const topic = id => '#doc-main [aria-controls="' + id + '"]';
+  const press = key => page.keyboard.press(key);
+  await page.click('#document');
+  assert.deepEqual(await page.locator('#doc-main button:not([aria-controls])').allTextContents(),
+    ['Пример графиков','Новый график','Переименовать']);
+  await page.hover(topic('graphs'));
+  await page.waitForSelector('#graphs');
+  const root = await page.locator('#doc-menu').boundingBox();
+  const panel = await page.locator('#graphs').boundingBox();
+  assert.ok(panel.x >= root.x + root.width - 3);
+  await page.hover('#section-demo');
+  await page.click('#section-demo');
+  assert.ok(await page.isVisible('#section-controls'));
+  await press('Control+z');
+  assert.equal(await page.inputValue('.rhs input'), '2sin(x)');
+  await page.focus('#document');
+  await press('ArrowUp');
+  await press('ArrowRight');
+  assert.ok(await page.isVisible('#fourier:focus'));
+  await press('ArrowLeft');
+  assert.ok(await page.isVisible(topic('series') + ':focus'));
+  await press('ArrowUp');
+  await press('Enter');
+  assert.ok(await page.isVisible('#matrices-demo:focus'));
+  await press('Escape');
+  assert.ok(await page.isVisible(topic('algebra') + ':focus'));
+  await press('Escape');
+  assert.ok(await page.isHidden('#doc-menu'));
+  assert.ok(await page.isVisible('#document:focus'));
+
+  const items = await page.locator('.submenu button[id]').evaluateAll(buttons =>
+    buttons.map(button => [button.parentElement.id, button.id, button.textContent]));
+  assert.equal(items.length, 21);
+  for (const [group, id, label] of items) {
+    await page.click('#document');
+    await page.click(topic(group));
+    await page.click('#' + id);
+    assert.ok(await page.isHidden('#doc-menu'));
+    assert.equal(await page.textContent('#title'), label);
+    assert.deepEqual(await page.locator('.error:visible,.suggestions:visible').allTextContents(), [], label);
+    if (id === 'integral-demo') assert.equal(await page.textContent('.result:visible'), '2');
+    if (id === 'gauss-demo') assert.deepEqual(await page.locator('.result:visible').allTextContents(),
+      ['1.77245385091', '1.77245385091']);
+  }
+  await page.setViewportSize({ width: 840, height: 320 });
+  await page.click('#document');
+  await page.click(topic('series'));
+  await page.click('#fourier');
+  assert.equal(await page.textContent('#title'), 'Ряд Фурье');
+  await page.click('#export');
+  const chooser = page.waitForEvent('filechooser');
+  await page.click('#open');
+  assert.equal(await (await chooser).element().getAttribute('id'), 'file');
+  assert.ok(await page.isHidden('#modal'));
+  await page.close();
+
+  const phone = await open(browser, true, { hasTouch: true, viewport: { width: 320, height: 540 } });
+  await phone.tap('#document');
+  await phone.tap(topic('equations'));
+  assert.ok(await phone.isHidden('#doc-main'));
+  const compact = await phone.locator('#equations').boundingBox();
+  assert.ok(compact.x >= 0 && compact.x + compact.width <= 320);
+  await phone.tap('#equations .back');
+  await phone.tap(topic('algebra'));
+  await phone.tap('#vectors-demo');
+  assert.equal(await phone.textContent('#title'), 'Операции над векторами');
+  assert.ok(await phone.isHidden('#doc-menu'));
+  await phone.close();
+}
+
 async function checkStart(page) {
   const operations = page.locator('#keys > :is(#add-integral, #add-sum, #add-derivative, [data-key])');
   const realKeys = page.locator('#real-keys button:visible');
   assert.ok(await page.isHidden('#keys'));
   assert.equal(await page.getAttribute('#toggle-keys', 'aria-expanded'), 'false');
   await page.click('#document');
+  await page.click('#doc-main [aria-controls="graphs"]');
   await page.click('#re-im-demo');
   await showKeyboard(page);
   assert.deepEqual(await operations.allTextContents(), ['∫', 'Σ', 'd/dz', 'Γ', '!', '∞']);
@@ -214,10 +287,12 @@ async function checkEquations(page) {
   assert.ok(await error.isHidden());
   await page.click('#section-close');
   await page.click('#document');
+  await page.click('#doc-main [aria-controls="equations"]');
   await page.click('#pde-demo');
   const image = PNG.sync.read(readFileSync(await download(page,'#png')));
   assert.ok(image.data.filter((b,i) => i%4===2 && b>180 && image.data[i-2]<120).length > 1000);
   await page.click('#document');
+  await page.click('#doc-main [aria-controls="equations"]');
   await page.click('#ode-demo');
   assert.equal(await values.count(),2);
   assert.ok(await error.isHidden());
@@ -244,6 +319,7 @@ async function checkEquations(page) {
   assert.equal(await setting('right2').inputValue(),'-t');
   assert.ok(await error.isHidden());
   await page.click('#document');
+  await page.click('#doc-main [aria-controls="equations"]');
   await page.click('#beam-demo');
   assert.equal(await scheme.inputValue(),'spectral');
   assert.equal(await setting('end').inputValue(),'4');
@@ -374,6 +450,7 @@ async function checkAlgebra(page) {
     return {blue,red,green};
   };
   await page.click('#document');
+  await page.click('#doc-main [aria-controls="algebra"]');
   await page.click('#rotation-demo');
   assert.equal(await row(1).locator('.pretty mtd').count(),4);
   assert.equal(await result(4),await result(5));
@@ -502,10 +579,7 @@ async function checkMatrixExponential(page) {
 async function checkRotation3D(page) {
   const rows = page.locator('.row');
   await page.click('#document');
-  const examples = await page.locator('#open ~ button').allTextContents();
-  assert.deepEqual(examples.slice(0,5),['Пример графиков','ОДУ второго порядка','Перенос в 3D',
-    'Поворот вектора','Поворот вектора в 3D']);
-  assert.ok(!examples.includes('Пример со слайдерами'));
+  await page.click('#doc-main [aria-controls="algebra"]');
   await page.click('#rotation-3d-demo');
   assert.equal(await page.getAttribute('[data-mode="3d"]','aria-pressed'),'true');
   assert.equal(await rows.count(),6);
@@ -1606,6 +1680,7 @@ async function checkSpace(page, fallback = false) {
   assert.deepEqual(restored.orbit,plane.orbit);
   assert.equal(restored.mode,'3d');
   await page.click('#document');
+  await page.click('#doc-main [aria-controls="graphs"]');
   await page.click('#waves');
   await page.getByRole('slider').press('ArrowRight');
   assert.equal(await page.locator('.rhs input').nth(1).inputValue(),'a = 1.6');
@@ -1719,6 +1794,7 @@ async function checkComplex(page, fallback) {
   await probe.waitFor();
   assert.match(await probe.textContent(), /arg f\(z\) не определён/);
   await page.click('#document');
+  await page.click('#doc-main [aria-controls="graphs"]');
   await page.click('#complex-demo');
   assert.equal(await page.locator('.result:visible').textContent(), '1.4 + 0.8i');
   await page.locator('.slider input[type=range]').press('ArrowRight');
@@ -1740,6 +1816,7 @@ async function checkComplex(page, fallback) {
   assert.ok(await page.locator('#weights').isVisible());
   await page.keyboard.press('Escape');
   await page.click('#document');
+  await page.click('#doc-main [aria-controls="graphs"]');
   await page.click('#re-im-demo');
   assert.equal(await field.inputValue(),'f(z) = z^2');
   for (const {data,width,height} of [await screen(),await png()]) {
@@ -1795,6 +1872,7 @@ async function checkSums(page, fallback = false) {
   assert.equal(await field(0).inputValue(), '1+sum(n; n; 1; 10)');
   assert.equal(await row(0).locator('.result').innerText(), '56');
   await page.click('#document');
+  await page.click('#doc-main [aria-controls="series"]');
   await page.click('#fourier');
   await row(6).getByText(/Интегралов 20/).waitFor();
   assert.equal(await row(3).locator('.result').innerText(), '3.41614683655');
@@ -1846,6 +1924,12 @@ async function checkSums(page, fallback = false) {
 (async () => {
   const browser = await chromium.launch({ channel: 'chrome', headless: true });
   try {
+    if (!process.argv.includes('--equations')) {
+      await checkExamples(browser);
+      assert.deepEqual(errors, []);
+      console.log('Example menu checks passed');
+      if (process.argv.includes('--examples')) return;
+    }
     for (const fallback of [false,true]) {
       const equations = await open(browser,fallback);
       await checkEquations(equations);

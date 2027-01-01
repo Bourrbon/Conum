@@ -6,6 +6,7 @@ import { createPlot, initialCamera, sectionNames } from 'plot';
 import { projectionTargets } from 'arrows';
 import { setupKeyboard } from 'keyboard';
 import { openMatrix } from 'matrix';
+import { setupDocumentMenu } from 'documentMenu';
 import { setupPanel } from 'panel';
 import { setupReorder } from 'reorder';
 import { setupSliders, createSliceRange } from 'sliders';
@@ -146,6 +147,7 @@ $('#redo').onclick = () => historyStep(redo, undo);
 
 function closeMenu() {
   if (!menu) return;
+  if (menu.el.id === 'doc-menu') resetDocumentMenu();
   menu.el.hidden = true;
   menu.trigger.setAttribute('aria-expanded', false);
   menu = null;
@@ -179,7 +181,13 @@ $('.scroll').addEventListener('scroll', e => {
   // A scroll that revealed the trigger may be delivered after the menu opened.
   if (menu && menu.scrollTop !== e.currentTarget.scrollTop) closeMenu();
 });
-$('#document').onclick = e => showMenu(e.currentTarget, $('#doc-menu'));
+const resetDocumentMenu = setupDocumentMenu(showMenu, closeMenu, next => {
+  remember();
+  keyboard.hide();
+  load(next);
+  $('.scroll').scrollTop = 0;
+  $('#document').focus({ preventScroll: true });
+});
 $('#settings').onclick = e => showMenu(e.currentTarget, $('#plot-settings'), 'left');
 
 function dialog(title, id) {
@@ -229,118 +237,7 @@ $('#new').onclick = () => {
   load({ ...project(), mode: state.mode, realImag: state.realImag });
   rows.querySelector('input').focus();
 };
-$('#demo').onclick = () => { remember(); load(project(true)); };
-$('#ode-demo').onclick = () => {
-  const next = project();
-  next.title = 'Дифференциальное уравнение';
-  next.rows = [makeRow(0,"y'' + 3y' - yx + x^2 = 4")];
-  next.camera = { x:1, y:3, zoom:1.55 };
-  remember();
-  load(next);
-};
-$('#pde-demo').onclick = () => {
-  const next = project();
-  next.title = 'Перенос в 3D';
-  next.mode = '3d';
-  next.rows = [makeRow(0,'df/dt = -2.5df/dx + x^5')];
-  next.rows[0].pde = { profile:'cos(pi*x/4)', end:'1.5' };
-  next.orbit = { ...next.orbit, zoom:2.3, focus:[0,.75,-1], zoomZ:1.25 };
-  remember();
-  load(next);
-};
-$('#beam-demo').onclick = () => {
-  const next = project();
-  next.title = 'Колебания балки в 3D';
-  next.mode = '3d';
-  next.rows = [makeRow(0,'d2u/dt2 = -4d4u/dx4')];
-  next.rows[0].pde = { method:'spectral', profile:'cos(pi*x/4)+0.25sin(pi*x/2)', end:'4' };
-  next.orbit = { ...next.orbit, zoom:2.1, focus:[0,2,0] };
-  remember();
-  load(next);
-};
-function rotationDemo(next) {
-  next.rows[0].slider = { min: -3.14, max: 3.14, step: .01 };
-  remember();
-  keyboard.hide();
-  load(next);
-  $('.scroll').scrollTop = 0;
-}
-$('#rotation-demo').onclick = () => {
-  const next = project();
-  next.title = 'Поворот вектора';
-  next.rows = ['t = 1.5', 'A = {{cos(t), -sin(t)}, {sin(t), cos(t)}}',
-    'v = {3, 2}', 'w = A*v', 'norm(v)', 'norm(w)'].map((source,i) => makeRow(Math.max(0,i-1),source));
-  rotationDemo(next);
-};
-$('#rotation-3d-demo').onclick = () => {
-  const next = project();
-  next.mode = '3d';
-  next.title = 'Поворот вектора в 3D';
-  next.orbit = { ...next.orbit, yaw: 1.15, pitch: .32, zoom: .7 };
-  next.rows = [
-    makeRow(0, 't = 1'),
-    makeRow(1, 'v = {3, 2, 2}'),
-    makeRow(5, 'A = {{1, 0, 0}, {0, cos(t), -sin(t)}, {0, sin(t), cos(t)}}'),
-    makeRow(0, 'B = {{cos(t), 0, sin(t)}, {0, 1, 0}, {-sin(t), 0, cos(t)}}'),
-    makeRow(1, 'C = {{cos(t), -sin(t), 0}, {sin(t), cos(t), 0}, {0, 0, 1}}'),
-    makeRow(2, 'w = A*B*C*v'),
-  ];
-  rotationDemo(next);
-};
-$('#waves').onclick = () => {
-  const next = project();
-  next.mode = '3d';
-  next.title = 'Волны в 3D';
-  next.rows = ['z = a cos(sqrt(x^2 + y^2))', 'a = 1.5', 'x^2 + y^2 + z^2 = 9']
-    .map((source, i) => makeRow(i, source));
-  next.rows[1].slider = { min: -3, max: 3, step: .1 };
-  next.rows[2].visible = false;
-  remember();
-  load(next);
-};
-$('#re-im-demo').onclick = () => {
-  const next = project();
-  next.mode = 'complex';
-  next.realImag = true;
-  next.reOrbit = { ...next.orbit, yaw: .375, zoom: 5 };
-  next.title = 'Квадрат z² · Re–Im';
-  next.rows = [makeRow(0, 'f(z) = z^2')];
-  remember();
-  load(next);
-};
-$('#complex-demo').onclick = () => {
-  const next = project();
-  next.mode = 'complex';
-  next.realImag = false;
-  next.title = 'Нули и полюса в ℂ';
-  next.orbit.zoom = 2.5;
-  next.rows = ['f(z) = (z^3 - a)/(z^3 + a)', 'a = 1', 'f(1 + i)']
-    .map((source, i) => makeRow(i, source));
-  next.rows[1].slider = { min: .1, max: 4, step: .1 };
-  remember();
-  load(next);
-};
-$('#fourier').onclick = () => {
-  const next = project();
-  next.title = 'Ряд Фурье';
-  next.camera = { x: 0, y: 1.7, zoom: 1.6 };
-  next.rows = [
-    'f_1 = 2|x + sin(x)cos(x)|', 'a = -1', 'b = 1',
-    'a_0 = 2/(b-a) int(f_1; a; b)',
-    'a_n = 2/(b-a) int(f_1 cos(2πnx/(b-a)); a; b)',
-    'b_n = 2/(b-a) int(f_1 sin(2πnx/(b-a)); a; b)',
-    'y = a_0/2 + sum(a_n cos(2πnx/(b-a)) + b_n sin(2πnx/(b-a)); n; 1; c)',
-    'c = 10', 'a ≤ x ≤ b',
-  ].map((source, i) => makeRow(i, source));
-  next.rows[6].color = palette[2];
-  next.rows[7].slider = { min: 0, max: 50, step: 1 };
-  next.rows[8].color = palette[3];
-  remember();
-  load(next);
-  keyboard.hide();
-  $('.scroll').scrollTop = 0;
-};
-$('#open').onclick = () => { closeMenu(); $('#file').click(); };
+$('#open').onclick = () => { modal.close(); $('#file').click(); };
 $('#file').onchange = async e => {
   const file = e.target.files[0];
   if (!file) return;
@@ -360,7 +257,7 @@ function download(blob, extension) {
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 5000);
 }
-$('#export').onclick = () => dialog('Экспорт графика', 'downloads');
+$('#export').onclick = () => dialog('Открыть и экспортировать', 'downloads');
 $('#json').onclick = () => {
   download(new Blob([snapshot()], { type: 'application/json' }), 'json');
   modal.close();

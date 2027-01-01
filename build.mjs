@@ -22,6 +22,8 @@ const modules = {
   scale: 'Engine/scale.mjs',
   surfaces: 'Engine/surfaces.mjs',
   project: 'UI/project.mjs',
+  examples: 'UI/examples.mjs',
+  documentMenu: 'UI/document-menu.mjs',
   icons: 'UI/icons.mjs',
   keyboard: 'UI/keyboard.mjs',
   matrix: 'UI/matrix.mjs',
