@@ -9,7 +9,7 @@ function timeText(ms) {
   return '≈ ' + (ms < 1 ? duration.format(ms * 1000) + ' мкс' : duration.format(ms) + ' мс');
 }
 
-export function setupCalculus(remember, refresh, kernel, plot) {
+export function setupCalculus(remember, refresh, kernel, plot, sliders) {
   const preview = setupPreview(document.querySelector('#quadrature'), kernel, plot);
   const caches = new WeakMap();
   function options(row) {
@@ -91,7 +91,7 @@ export function setupCalculus(remember, refresh, kernel, plot) {
     return el;
   }
   function sync(row, el, result) {
-    syncEquation(row,el.querySelector('.conditions'),result,remember,refresh);
+    syncEquation(row,el.querySelector('.conditions'),result,remember,refresh,sliders);
     syncApproximations(row, el.querySelector('.approximations'), result.fits);
     const host = el.querySelector('.integrals'), times = el.querySelector('.timings');
     const count = result.timings?.length ?? 0;

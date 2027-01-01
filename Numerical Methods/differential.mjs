@@ -230,7 +230,7 @@ export function solveEquation(root, config, compile, field, evaluate, spatial, c
     config.inflow = speed > 0 ? 'left' : speed < 0 ? 'right' : null;
     const end = number('end');
     if (!(end/128 > 0)) throw Error('Время T должно быть положительным');
-    config.end = end;
+    Object.assign(config,{ a,b,end });
     const profile = (name,axis) => {
       const code = compile(condition(name,axis));
       if (code.some((op,i) => !(i%2) && [1,28,36].includes(op) && op !== (axis === 'x' ? 1 : 28)))

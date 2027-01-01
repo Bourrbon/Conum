@@ -1,13 +1,13 @@
 import { schemes, spectralNodes } from 'differential';
 import { conditionNumber } from 'expression';
-import { createRange } from 'sliders';
+import { createRange, createSliceRange } from 'sliders';
 
 const prime = (symbol,i) => symbol+(i > 3 ? '⁽'+'⁰¹²³⁴⁵⁶⁷'[i]+'⁾' : '′'.repeat(i));
 const titles = { ode:'ОДУ', transport:'Перенос', heat:'Диффузия', wave:'Волновое уравнение' };
 
 // Rebuild only when the number or meaning of fields changes. Incomplete
 // edits and errors must leave the input and its caret in place.
-export function syncEquation(row, host, result, remember, refresh) {
+export function syncEquation(row, host, result, remember, refresh, sliders) {
   const info = result.equation;
   host.hidden = !info;
   if (!info) {
@@ -24,7 +24,9 @@ export function syncEquation(row, host, result, remember, refresh) {
     const saved = row[type] ??= {};
     saved[key] = value;
     if (saved.sliders?.[key]) delete saved.sliders[key].factor;
-    if (key === 'end') delete saved.time;
+    if (key === 'end') {
+      delete saved.time;
+    }
     refresh();
   }
   function line(className = '') {
@@ -44,15 +46,19 @@ export function syncEquation(row, host, result, remember, refresh) {
   }
   function conditionSlider(parent, field, title) {
     const name = field.name;
+    const duration = name === 'end';
     const wrapper = document.createElement('div');
-    wrapper.className = 'condition-control';
+    wrapper.className = duration ? 'duration-control' : 'condition-control';
     wrapper.dataset.condition = name;
     const head = document.createElement('div');
     head.className = 'condition-head';
+    const play = document.createElement('button');
+    play.className = 'play';
     const factor = document.createElement('button');
     factor.className = 'condition-factor';
     factor.title = 'Множитель выражения. Нажмите, чтобы вернуть 1';
     factor.onclick = () => {
+      control.stop();
       if (row[type]?.sliders?.[name]?.factor === undefined) return;
       remember();
       delete row[type].sliders[name].factor;
@@ -61,28 +67,40 @@ export function syncEquation(row, host, result, remember, refresh) {
     const track = document.createElement('div');
     parent.before(wrapper);
     wrapper.append(head,track);
-    head.append(parent,factor);
+    head.append(play,parent,factor);
+    function set(value,{ min,max,step }) {
+      const saved = row[type] ??= {};
+      const settings = saved.sliders ??= {};
+      const bounds = settings[name] = { min,max,step };
+      if (factor.hidden) saved[name] = String(value);
+      else bounds.factor = value;
+      if (duration) delete saved.time;
+      return true;
+    }
     const control = createRange(track,{
-      change(value,{ min,max,step },edit) {
+      positive:duration, beforeEdit:() => control.stop(),
+      change(value,bounds,edit) {
         remember(edit);
-        const saved = row[type] ??= {};
-        const sliders = saved.sliders ??= {};
-        const bounds = sliders[name] = { min,max,step };
-        if (factor.hidden) saved[name] = String(value);
-        else bounds.factor = value;
+        set(value,bounds);
         refresh();
       },
     });
-    wrapper.sync = current => {
+    Object.assign(control,{ row,play,name:title });
+    sliders.bind(control,value => set(value,control.bounds));
+    sliders.label(control);
+    wrapper.control = control;
+    field.onfocus = control.stop;
+    wrapper.sync = (current,end) => {
       const bounds = current.sliders?.[name];
-      const value = conditionNumber(current[name]);
-      const empty = !current[name].trim();
-      factor.hidden = empty || value !== undefined;
+      const value = duration ? end : conditionNumber(current[name]);
+      const empty = duration ? !end : !current[name].trim();
+      factor.hidden = duration || empty || value !== undefined;
       const multiplier = bounds?.factor ?? 1;
       factor.textContent = '× '+String(multiplier).replace('-','−');
-      control.range.disabled = empty;
+      play.disabled = control.range.disabled = empty;
+      if (empty || wrapper.hidden) control.stop();
       control.sync((factor.hidden ? 'Слайдер · ' : 'Множитель · ')+title,
-        empty ? 0 : value ?? multiplier,bounds);
+        empty ? (duration ? 1 : 0) : value ?? multiplier,bounds);
     };
   }
   function input(parent, name, label, title, condition = false) {
@@ -105,7 +123,7 @@ export function syncEquation(row, host, result, remember, refresh) {
     };
     el.append(caption,field);
     parent.append(el);
-    if (condition) conditionSlider(parent,field,title);
+    if (condition || name === 'end') conditionSlider(parent,field,title);
     return field;
   }
   if (host.dataset.layout !== layout) {
@@ -141,7 +159,7 @@ export function syncEquation(row, host, result, remember, refresh) {
         }
       }
     } else {
-      input(domain,'end','T =','Конечное время');
+      input(line(),'end','T =','Конечное время');
       input(line(),'profile',symbol+'(x, 0) =','Начальный профиль по x',true);
       if (order === 2) input(line(),'velocity','∂'+symbol+'/∂'+t+' (x, 0) =','Начальная скорость по x',true);
       for (const side of space ? ['left','right'] : []) {
@@ -155,14 +173,18 @@ export function syncEquation(row, host, result, remember, refresh) {
       }
       if (!result.spatial) {
         const frame = line('time-slice');
-        input(frame,'time',t+' =','Время среза');
-        const slider = document.createElement('input');
-        slider.type = 'range';
-        slider.setAttribute('aria-label','Выбрать время среза');
-        slider.min = '0';
-        slider.step = 'any';
-        slider.oninput = () => change(slider,'time',String(+Number(slider.value).toPrecision(6)));
-        frame.append(slider);
+        const field = input(frame,'time',t+' =','Время среза');
+        frame.control = createSliceRange(frame,sliders,row,(value,edit) => {
+          if (edit) remember(edit);
+          (row.pde ??= {}).time = String(value);
+          if (edit) refresh();
+          return true;
+        });
+        field.onfocus = frame.control.stop;
+        // Changing T resets t to the last frame. Only one can drive the 2D view.
+        const duration = host.querySelector('.duration-control');
+        frame.addEventListener('focusin',duration.control.stop);
+        duration.addEventListener('focusin',frame.control.stop);
       }
       const help = document.createElement('small');
       help.textContent = result.spatial ? 'По второй оси — время '+t+', высота — '+symbol+'(x, '+t+')' :
@@ -189,19 +211,15 @@ export function syncEquation(row, host, result, remember, refresh) {
     if (el.value !== values[el.name]) el.value = values[el.name];
     if (el.tagName === 'SELECT') el.title = el.selectedOptions[0]?.textContent ?? '';
   }
-  for (const control of host.querySelectorAll('.condition-control')) {
+  for (const control of host.querySelectorAll('[data-condition]')) {
     const edge = control.querySelector('.edge');
     control.hidden = !!edge && family === 'transport' && edge.dataset.side !== inflow;
-    control.sync(values);
+    control.sync(values,info.end);
   }
   const notice = host.querySelector('.corner-mismatch');
   if (notice) notice.hidden = !info.cornerMismatch;
   const zero = host.querySelector('.zero-solution');
   if (zero) zero.hidden = !info.zeroSolution;
-  const slider = host.querySelector('.time-slice input[type=range]');
-  if (slider) {
-    slider.disabled = !info.end;
-    slider.max = String(info.end ?? 1);
-    slider.value = String(result.code?.time ?? 0);
-  }
+  const frame = host.querySelector('.time-slice');
+  frame?.control.sync('Время среза '+t,result.code?.time ?? 0,0,info.end ?? 1,!info.end);
 }

@@ -15,9 +15,9 @@ const xAt = (v, px) => axisValue((px - v.ox) / v.sx, v.logX);
 const yAt = (v, py) => axisValue((v.oy - py) / v.sy, v.logY);
 const zooms = cam => [cam.zoom, cam.zoomY ?? cam.zoom, cam.zoomZ ?? cam.zoom];
 const pinchSensitivity = 1.2;
-export const sectionNames = ({ component }) => component
+export const sectionNames = ({ component },secondAxis = 'y') => component
   ? ['Re z', 'Im z', ['', 'Re f(z)', 'Im f(z)', '|f(z)|', 'arg f(z)'][component]]
-  : ['x', 'y', 'z'];
+  : ['x', secondAxis, 'z'];
 const sectionAxes = section => [0,1,2].filter(i => i !== section.axis);
 
 export function createPlot(kernel, readCurves, save) {
@@ -30,7 +30,7 @@ export function createPlot(kernel, readCurves, save) {
   const output = probe.querySelector('output');
   const fullscreen = document.querySelector('#fullscreen');
   const planeCamera = initialCamera();
-  let camera = planeCamera, section;
+  let camera = planeCamera, section, secondAxis = 'y';
   let modeState = ['2d',false], preview, autoFit = false;
   const previewCamera = initialCamera();
   const visibleCurves = () => preview && (preview.mapped || modeState[0] !== '2d') ? [] : readCurves();
@@ -68,7 +68,7 @@ export function createPlot(kernel, readCurves, save) {
     }
     const { sx, sy } = planeScale(width, height, camera, { logX, logY });
     const slice = preview ? { names: [preview.mapped ? 'u' : 'x','y'] } : section && { axis: section.axis, fixed: section.fixed, component: section.component,
-      names: sectionNames(section).filter((_,i) => i !== section.axis) };
+      names: sectionNames(section,secondAxis).filter((_,i) => i !== section.axis) };
     const dpr = Math.min(window.devicePixelRatio || 1, 3, 8192 / Math.max(width, height));
     return { width, height, dpr, sx, sy, logX, logY, logZ, fixedAxes, complex, realImag: activeOrbit === reOrbit,
       ox: width / 2 - camera.x * sx, oy: height / 2 + camera.y * sy, ...slice };
@@ -603,8 +603,8 @@ export function createPlot(kernel, readCurves, save) {
     document.querySelector('#axis-settings').hidden = !!preview;
     if (spatial) space ??= createSpace(kernel, surfaceHost, redraw);
     clearAxis();
-    const names = section ? sectionNames(section) :
-      complex ? ['Re z', 'Im z', realImag ? 'Re f(z)' : '|f(z)|'] : ['X', 'Y', 'Z'];
+    const names = section ? sectionNames(section,secondAxis) :
+      complex ? ['Re z', 'Im z', realImag ? 'Re f(z)' : '|f(z)|'] : ['X', secondAxis === 't' ? 't' : 'Y', 'Z'];
     document.querySelectorAll('#axis-settings label').forEach((label,i) => {
       label.hidden = section ? i === section.axis : i === 2 && !spatial;
       label.querySelector('span').textContent = 'Ось ' + names[i];
@@ -624,6 +624,11 @@ export function createPlot(kernel, readCurves, save) {
   }
   return {
     redraw, camera: planeCamera, orbit, reOrbit, settings, setMode,
+    setSecondAxis(name) {
+      if (secondAxis === name) return;
+      secondAxis = name;
+      setMode(...modeState);
+    },
     setPreview(next) {
       if (!preview && !next) return;
       const changed = !preview || !next || preview.lo !== next.lo || preview.hi !== next.hi;
@@ -675,7 +680,7 @@ export function createPlot(kernel, readCurves, save) {
         ctx.font = '15px "Segoe UI", sans-serif';
         ctx.textAlign = 'left';
         ctx.fillStyle = colors.label;
-        const names = sectionNames(section);
+        const names = sectionNames(section,secondAxis);
         ctx.fillText(names[section.axis]+' = '+section.fixed+'   ·   '+v.names.join(' / '),16,26);
       }
       canvas.toBlob(callback);

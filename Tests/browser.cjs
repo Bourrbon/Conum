@@ -251,6 +251,79 @@ async function checkEquations(page) {
   assert.ok(await bluePixels(page) > 500);
 }
 
+async function checkEquationPlayback(page) {
+  const field = page.locator('.rhs input');
+  const condition = name => '[data-condition="'+name+'"]';
+  const setting = name => page.locator('.conditions [name="'+name+'"]');
+  const section = page.locator('#section-slider input');
+  const axis = page.locator('#section-axis');
+  async function play(selector) {
+    const button = page.locator(selector+' button.play');
+    const range = selector+' input[type=range]';
+    const before = await page.inputValue(range);
+    await button.click();
+    assert.equal(await button.getAttribute('aria-pressed'),'true');
+    await page.waitForFunction(([selector,value]) => document.querySelector(selector).value !== value,[range,before]);
+    await button.click();
+    assert.equal(await button.getAttribute('aria-pressed'),'false');
+  }
+  await page.click('.brand');
+  await field.fill("y''=-y");
+  await play(condition('initial0'));
+  await page.click('#undo');
+  assert.equal(await setting('initial0').inputValue(),'1');
+  await setting('problem').selectOption('boundary');
+  await play(condition('boundary1'));
+  await field.fill('du/dt=0.1d2u/dx2');
+  await setting('profile').fill('cos(pi*x/4)');
+  await play(condition('profile'));
+  assert.equal(await setting('profile').inputValue(),'cos(pi*x/4)');
+  assert.notEqual(await page.textContent(condition('profile')+' .condition-factor'),'× 1');
+  await play(condition('left'));
+  await setting('end').fill('0.0001');
+  assert.equal(await page.getAttribute('.duration-control input[type=range]','min'),'1e-7');
+  await setting('end').fill('1');
+  await play(condition('end'));
+  const end = await setting('end').inputValue();
+  assert.ok(+end > 0 && +end < 1);
+  assert.equal(await setting('time').inputValue(),end);
+  assert.equal(await page.getAttribute('.time-slice input[type=range]','max'),end);
+  await play('.time-slice');
+  assert.ok(+(await setting('time').inputValue()) < +end);
+  await page.click('[data-mode="3d"]');
+  await page.click('#section-toggle');
+  assert.deepEqual(await axis.locator('option').allTextContents(),['x','t','z']);
+  assert.equal(await page.getAttribute('#plot','aria-label'),'Срез поверхности по t');
+  assert.equal(await section.getAttribute('min'),'0');
+  assert.equal(await section.getAttribute('max'),end);
+  await play('#section-slider');
+  await page.click('#undo');
+  assert.equal(await page.inputValue('#section-value'),'0');
+  await setting('end').fill('2.5');
+  await section.press('End');
+  assert.equal(await page.inputValue('#section-value'),'2.5');
+  await setting('end').fill('0.25');
+  assert.equal(await page.inputValue('#section-value'),'0.25');
+  assert.equal(await section.getAttribute('max'),'0.25');
+  await axis.selectOption('0');
+  assert.equal(await section.getAttribute('min'),'-2');
+  assert.equal(await section.getAttribute('max'),'2');
+  assert.equal(await page.textContent('#axis-settings label:nth-of-type(2) span'),'Ось t');
+  await axis.selectOption('1');
+  await field.fill('du/dy=0.1d2u/dx2');
+  assert.equal(await axis.locator('option:checked').textContent(),'y');
+  assert.equal(await section.getAttribute('max'),'0.25');
+  await field.fill('z=x+y');
+  assert.equal(await section.getAttribute('min'),'-10');
+  await play('#section-slider');
+  await page.click('#section-close');
+  await page.click('[data-mode=complex]');
+  await field.fill('f(z)=z^2');
+  await page.click('#section-toggle');
+  assert.equal(await axis.locator('option:checked').textContent(),'Im z');
+  await play('#section-slider');
+}
+
 async function checkVectors(page) {
   const field = i => page.locator('.rhs input').nth(i);
   const row = i => page.locator('.row').nth(i);
@@ -1776,6 +1849,7 @@ async function checkSums(page, fallback = false) {
     for (const fallback of [false,true]) {
       const equations = await open(browser,fallback);
       await checkEquations(equations);
+      await checkEquationPlayback(equations);
       await equations.close();
     }
     assert.deepEqual(errors,[]);

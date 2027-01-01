@@ -67,9 +67,10 @@ export function parseProject(text) {
           check(value && typeof value === 'object' && !Array.isArray(value));
           const sliders = row[type].sliders = {};
           for (const [name,bounds] of Object.entries(value)) {
-            check(type === 'ode' ? /^(initial|boundary)[0-7]$/.test(name) : /^(profile|velocity|left2?|right2?)$/.test(name));
+            check(type === 'ode' ? /^(initial|boundary)[0-7]$/.test(name) : /^(end|profile|velocity|left2?|right2?)$/.test(name));
             check(bounds && validBounds(bounds));
             const { min,max,step,factor } = bounds;
+            if (name === 'end') check(min/128 > 0 && factor === undefined);
             sliders[name] = { min,max,step };
             if (factor !== undefined) {
               check(Number.isFinite(factor));

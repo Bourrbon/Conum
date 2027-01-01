@@ -8,7 +8,7 @@ import { setupKeyboard } from 'keyboard';
 import { openMatrix } from 'matrix';
 import { setupPanel } from 'panel';
 import { setupReorder } from 'reorder';
-import { setupSliders } from 'sliders';
+import { setupSliders, createSliceRange } from 'sliders';
 import { setupCalculus } from 'calculus';
 import { typeset, matrixResult } from 'formula';
 import { setupArgumentHint } from 'editor';
@@ -73,7 +73,7 @@ function activeCurves() {
   return curves;
 }
 const plot = createPlot(kernel, activeCurves, saveSoon);
-const calculus = setupCalculus(remember, refresh, kernel, plot);
+const calculus = setupCalculus(remember, refresh, kernel, plot, sliders);
 function applyTheme() {
   const root = document.documentElement;
   root.dataset.theme = darkTheme.checked ? 'dark' : 'light';
@@ -632,6 +632,7 @@ function refresh() {
   const results = solveRows(state.rows.map(row => row.source), complex ? kernel.evaluateComplex : kernel.evaluate,
     state.rows.map(calculus.options), complex ? 'complex' : state.mode === '3d');
   state.rows.forEach((row, i) => update(row, rows.children[i], results[i]));
+  syncSection(results);
   calculus.preview.prune();
   plot.redraw();
   saveSoon();
@@ -745,14 +746,58 @@ function insertRows(index, sources, focus = true, record = true) {
 function addRow() { return insertRows(state.rows.length, ['']); }
 const sectionAxis = $('#section-axis'), sectionValue = $('#section-value');
 const component = $('#section-component'), sectionToggle = $('#section-toggle');
+const sectionSlider = createSliceRange($('#section-slider'),sliders,null,(value,edit) => {
+  if (edit) remember(edit);
+  setFixed(value);
+});
+let sectionLimits, sectionExtent = 10;
+function syncSection(results) {
+  const surfaces = state.mode === '3d' ? results.filter((r,i) =>
+    r.code && state.rows[i].visible && (state.section || state.rows[i].transparency !== 100)) : [];
+  const secondAxis = surfaces.length && surfaces.every(r => r.equation?.timeAxis === 't') ? 't' : 'y';
+  plot.setSecondAxis(secondAxis);
+  const section = state.section;
+  if (!section) return;
+  const names = sectionNames(section,secondAxis);
+  names.forEach((name,i) => {
+    if (sectionAxis.options[i].textContent !== name) sectionAxis.options[i].textContent = name;
+  });
+  sectionLimits = undefined;
+  // Keep all displayed solutions in range when their domains overlap.
+  const equations = surfaces.map(r => r.equation).filter(eq => eq?.type === 'pde');
+  if (equations.length && section.axis < 2) {
+    const min = section.axis ? 0 : Math.max(...equations.map(eq => eq.a));
+    const max = Math.min(...equations.map(eq => section.axis ? eq.end : eq.b));
+    if (min < max) {
+      sectionLimits = { min,max };
+      section.fixed = Math.min(max,Math.max(min,section.fixed));
+    }
+  }
+  if (document.activeElement !== sectionValue) sectionValue.value = section.fixed;
+  syncFixedSlider();
+}
+function syncFixedSlider() {
+  const { axis,fixed } = state.section;
+  if (!sectionLimits) sectionExtent = Math.max(sectionExtent,Math.abs(fixed));
+  const { min,max } = sectionLimits ?? { min:-sectionExtent,max:sectionExtent };
+  sectionSlider.sync('Срез по '+sectionAxis.options[axis].textContent,fixed,min,max);
+}
+function setFixed(value,typing = false) {
+  state.section.fixed = value;
+  if (!typing) sectionValue.value = value;
+  syncFixedSlider();
+  plot.redraw();
+  saveSoon();
+}
 function modeControls() {
+  sectionSlider.stop();
+  sectionExtent = 10;
   const complex = state.mode === 'complex', section = state.section;
   $('#complex-views').hidden = !complex || !!section;
   sectionToggle.hidden = state.mode === '2d';
   sectionToggle.setAttribute('aria-pressed', !!section);
   $('#section-controls').hidden = !section;
   if (section) {
-    sectionNames(section).forEach((name,i) => { sectionAxis.options[i].textContent = name; });
     sectionAxis.value = section.axis;
     sectionValue.value = section.fixed;
     sectionValue.setAttribute('aria-invalid', 'false');
@@ -778,16 +823,16 @@ sectionToggle.onclick = () => changeSection(state.section ? undefined : {
 $('#section-close').onclick = () => changeSection();
 sectionAxis.onchange = () => changeSection({ ...state.section, axis: +sectionAxis.value, camera: initialCamera() });
 component.onchange = () => changeSection({ ...state.section, component: +component.value });
+sectionValue.onfocus = sectionSlider.stop;
 sectionValue.oninput = () => {
   const raw = sectionValue.value.trim().replace(',', '.').replace('−','-');
   const fixed = Number(raw);
-  const valid = !!raw && Number.isFinite(fixed);
+  const valid = !!raw && Number.isFinite(fixed) &&
+    (!sectionLimits || fixed >= sectionLimits.min && fixed <= sectionLimits.max);
   sectionValue.setAttribute('aria-invalid', !valid);
   if (!valid || fixed === state.section.fixed) return;
   remember(sectionValue);
-  state.section.fixed = fixed;
-  plot.redraw();
-  saveSoon();
+  setFixed(fixed,true);
 };
 sectionValue.onblur = () => {
   if (state.section) sectionValue.value = state.section.fixed;
@@ -798,7 +843,8 @@ sectionValue.onkeydown = e => {
   if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
   e.preventDefault();
   const step = e.shiftKey ? 1 : .1;
-  sectionValue.value = +(state.section.fixed + (e.key === 'ArrowUp' ? step : -step)).toPrecision(15);
+  const next = +(state.section.fixed + (e.key === 'ArrowUp' ? step : -step)).toPrecision(15);
+  sectionValue.value = sectionLimits ? Math.max(sectionLimits.min,Math.min(sectionLimits.max,next)) : next;
   sectionValue.oninput();
 };
 for (const button of document.querySelectorAll('#complex-views button')) button.onclick = () => {
