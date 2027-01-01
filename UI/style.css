@@ -68,19 +68,20 @@
 [hidden] { display: none !important; }
 body { margin: 0; height: 100vh; height: 100dvh; display: flex; flex-direction: column; overflow: hidden; }
 button, input, select { font: inherit; color: inherit; }
-button {
+button, a.tool {
   background: none; border: 0; padding: 0; margin: 0; cursor: pointer; display: inline-flex;
   align-items: center; justify-content: center; gap: 9px; border-radius: 8px; flex-shrink: 0;
   transition: background-color .13s, color .13s, box-shadow .13s;
   user-select: none; -webkit-tap-highlight-color: transparent; touch-action: manipulation;
 }
 button:disabled { opacity: .38; cursor: default; }
-button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid #6f90ff; outline-offset: 2px; }
+button:focus-visible, a.tool:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid #6f90ff; outline-offset: 2px; }
 button:active:not(:disabled) { filter: brightness(.94); }
 .icon { width: 20px; height: 20px; display: block; flex-shrink: 0; pointer-events: none; }
 .icon.chevron-down { width: 16px; height: 16px; }
 .icon.more { stroke-width: 3.3; }
 .icon.wave { stroke-width: 2.2; }
+.icon.github { fill: currentColor; stroke: none; }
 .tool { width: 36px; height: 36px; color: var(--tool); }
 .tool:hover:not(:disabled), .tool[aria-expanded="true"], .quiet:hover, .quiet[aria-expanded="true"] { background: var(--hover); color: var(--text); }
 .primary { padding: 0 18px; height: 39px; color: #fff; background: var(--blue); font-size: 14px; font-weight: 600; }
