@@ -1,3 +1,4 @@
+import { tr } from '../i18n.mjs';
 // Real arrays are evaluated once per worksheet update, outside the sampling loop.
 export const linearCalls = ['dot','cross','norm','unit','transpose','det','trace','inv','rank','solve'];
 export const matrix = a => Array.isArray(a[0]);
@@ -5,8 +6,8 @@ const vector = a => Array.isArray(a) && !matrix(a);
 const generate = (n, f) => Array.from({length:n}, (_,i) => f(i));
 const transpose = a => a[0].map((_,j) => a.map(row => row[j]));
 const identity = n => generate(n,i => generate(n,j => Number(i === j)));
-const mismatch = 'Несовместимые размеры векторов или матриц';
-function requireShape(ok, message = mismatch) {
+const mismatch = 'linear.mismatch';
+function requireShape(ok, message = tr(mismatch)) {
   if (!ok) throw Error(message);
 }
 function dot(a,b) {
@@ -21,7 +22,7 @@ function multiply(a,b) {
   if (!Array.isArray(b)) return map(a,x => x*b);
   if (vector(b)) return vector(a) ? dot(a,b) : a.map(row => dot(row,b));
   const columns = transpose(b);
-  if (matrix(a)) requireShape(a.length*columns.length <= 4096,'Матрица результата слишком велика');
+  if (matrix(a)) requireShape(a.length*columns.length <= 4096,tr('linear.tooLarge'));
   const product = row => columns.map(col => dot(row,col));
   return vector(a) ? product(a) : a.map(product);
 }
@@ -29,9 +30,9 @@ function multiply(a,b) {
 // exp(A) = exp(A / 2^s)^(2^s). With ||X||∞ <= 1/2, the Taylor
 // remainder after degree 16 is bounded by exp(1/2) / (2^17 * 17!).
 function exponential(a) {
-  requireShape(matrix(a) && a.length === a[0].length, 'Для экспоненты нужна квадратная матрица');
+  requireShape(matrix(a) && a.length === a[0].length, tr('linear.squareExp'));
   const norm = Math.max(...a.map(row => row.reduce((sum,x) => sum + Math.abs(x), 0)));
-  if (!Number.isFinite(norm)) throw Error('Матрица выходит за пределы числового диапазона');
+  if (!Number.isFinite(norm)) throw Error(tr('linear.matrixOverflow'));
   if (norm === 0) return identity(a.length);
   const s = Math.max(0, Math.ceil(Math.log2(norm)) + 1);
   const x = multiply(2 ** -s, a);
@@ -62,7 +63,7 @@ function exponential(a) {
       delta[i] = square[i][i] - 1;
     }
     result = square;
-    if (!result.every(row => row.every(Number.isFinite))) throw Error('Результат выходит за пределы числового диапазона');
+    if (!result.every(row => row.every(Number.isFinite))) throw Error(tr('linear.overflow'));
   }
   return result;
 }
@@ -85,7 +86,7 @@ function eliminate(a, op, rhs) {
     if (Math.abs(rows[best][j]) <= epsilon*scale) {
       if (op === 'rank') continue;
       if (op === 'det') return 0;
-      throw Error('Матрица вырождена или близка к вырожденной');
+      throw Error(tr('linear.singular'));
     }
     if (best !== pivots) {
       [rows[best], rows[pivots]] = [rows[pivots], rows[best]];
@@ -112,7 +113,7 @@ function eliminate(a, op, rhs) {
 function calculate(op,a,b) {
   if (op === 'exp') return exponential(a);
   if (op === '^' && typeof a === 'number' && Array.isArray(b)) {
-    requireShape(a > 0, 'Для матричной степени основание должно быть положительным');
+    requireShape(a > 0, tr('linear.positiveBase'));
     return exponential(multiply(Math.log(a), b));
   }
   if (op === '+' || op === '-') {
@@ -122,35 +123,35 @@ function calculate(op,a,b) {
   }
   if (op === '*') return multiply(a,b);
   if (op === '/') {
-    requireShape(typeof b === 'number' && b !== 0,'Делить вектор или матрицу можно на ненулевое число');
+    requireShape(typeof b === 'number' && b !== 0,tr('linear.divisor'));
     return map(a,x => x/b);
   }
   if (op === 'norm' || op === 'unit') {
-    requireShape(Array.isArray(a),'Укажите вектор или матрицу');
+    requireShape(Array.isArray(a),tr('linear.vectorOrMatrix'));
     const length = Math.hypot(...a.flat());
     if (op === 'norm') return length;
-    requireShape(vector(a) && length > 0,'Для unit нужен ненулевой вектор');
+    requireShape(vector(a) && length > 0,tr('linear.unit'));
     return a.map(x => x/length);
   }
   if (op === 'dot' || op === 'cross') {
-    requireShape(vector(a) && vector(b), 'Укажите два вектора');
+    requireShape(vector(a) && vector(b), tr('linear.vectors'));
     if (op === 'dot') return dot(a,b);
-    requireShape(a.length === 3 && b.length === 3,'Для cross нужны два трёхмерных вектора');
+    requireShape(a.length === 3 && b.length === 3,tr('linear.cross'));
     return a.map((_,i) => a[(i+1)%3]*b[(i+2)%3] - a[(i+2)%3]*b[(i+1)%3]);
   }
-  requireShape(matrix(a),'Укажите матрицу');
+  requireShape(matrix(a),tr('linear.matrix'));
   if (op === 'transpose') return transpose(a);
   if (op === 'rank') return eliminate(a,op);
-  requireShape(a.length === a[0].length,'Для этой операции нужна квадратная матрица');
+  requireShape(a.length === a[0].length,tr('linear.square'));
   if (op === 'trace') return a.reduce((s,row,i) => s+row[i],0);
   if (op === 'det') return eliminate(a,op);
   if (op === 'inv') return eliminate(a,op,identity(a.length));
   if (op === 'solve') {
-    requireShape(vector(b) && b.length === a.length,'Для solve(A,b) нужен вектор b длины, равной числу строк A');
+    requireShape(vector(b) && b.length === a.length,tr('linear.solve'));
     return eliminate(a,op,b).flat();
   }
   if (op === '^') {
-    requireShape(Number.isSafeInteger(b),'Степень матрицы должна быть целой');
+    requireShape(Number.isSafeInteger(b),tr('linear.integerPower'));
     let power = b < 0 ? calculate('inv',a) : a, result = identity(a.length);
     for (let k=Math.abs(b); k; k=Math.floor(k/2)) {
       if (k%2) result = multiply(result,power);
@@ -158,17 +159,17 @@ function calculate(op,a,b) {
     }
     return result;
   }
-  throw Error('Операция недоступна для векторов и матриц');
+  throw Error(tr('linear.unsupported'));
 }
 
 export function linearOperation(op,...args) {
   const expected = ['exp','norm','unit','transpose','rank','trace','det','inv'].includes(op) ? 1 : 2;
-  if (args.length !== expected) throw Error('Для ' + op + (expected === 1 ? ' нужен один аргумент' : ' нужны два аргумента'));
+  if (args.length !== expected) throw Error(tr('expr.function') + op + (expected === 1 ? tr('linear.oneArgument') : tr('linear.twoArguments')));
   const result = calculate(op,...args);
   if (Array.isArray(result)) {
-    if (!result.flat().every(Number.isFinite)) throw Error('Результат выходит за пределы числового диапазона');
+    if (!result.flat().every(Number.isFinite)) throw Error(tr('linear.overflow'));
     return { data: result };
   }
-  if (!Number.isFinite(result)) throw Error('Результат выходит за пределы числового диапазона');
+  if (!Number.isFinite(result)) throw Error(tr('linear.overflow'));
   return { op: 0, value: result };
 }

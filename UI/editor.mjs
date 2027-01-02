@@ -1,3 +1,4 @@
+import { tr } from '../i18n.mjs';
 import { mentionsVariable } from 'expression';
 
 // The native text field owns composition, copy/paste and selection. Draw its
@@ -82,31 +83,31 @@ export function argumentHint(text, cursor, complex = false, timeAxis) {
   const variable = /^[a-z](?:_(?:\d+|[a-z]\d*))?$/i.test(second) && second !== 'e';
   const body = text.slice(start,cuts[0] ?? end).toLowerCase();
   const named = variable && (second === timeAxis || /^[xyz]$/.test(second) || mentionsVariable(body,second,complex));
-  const expr = ['выражение','Выражение для дифференцирования'];
-  const point = ['точка','Точка вычисления производной'];
+  const expr = [tr('hint.expression'),tr('hint.differentiate')];
+  const point = [tr('hint.point'),tr('hint.pointDescription')];
   let args, example;
   if (name === 'solve') {
     if (complex) return;
-    args = [['A','Невырожденная квадратная матрица коэффициентов'],['b','Вектор правой части системы A·x = b']];
+    args = [['A',tr('hint.coefficients')],['b',tr('hint.rhs')]];
     example = 'solve({{2, 3}, {4, -1}}; {8, 2})';
   } else if (name === 'approx') {
     if (complex) return;
-    args = [['функция','Функция одной переменной'],['от','Левая граница отрезка'],['до','Правая граница отрезка']];
+    args = [[tr('hint.function'),tr('hint.univariate')],[tr('hint.from'),tr('hint.left')],[tr('hint.to'),tr('hint.right')]];
     example = 'approx(sin(x); -π; π)';
   } else if (['sum','∑','σ'].includes(name)) {
-    args = [['слагаемое','Общий член суммы'],['индекс','Индекс суммирования'],
-      ['от','Начальное значение индекса'],['до','Конечное значение индекса']];
+    args = [[tr('hint.term'),tr('hint.termDescription')],[tr('hint.index'),tr('hint.indexDescription')],
+      [tr('hint.from'),tr('hint.firstIndex')],[tr('hint.to'),tr('hint.lastIndex')]];
     example = 'sum(n²; n; 1; 10)';
   } else if (['int','integral','∫'].includes(name)) {
-    args = [['функция','Подынтегральная функция'],['от','Нижний предел интегрирования'],
-      ['до','Верхний предел интегрирования']];
+    args = [[tr('hint.function'),tr('hint.integrand')],[tr('hint.from'),tr('hint.lower')],
+      [tr('hint.to'),tr('hint.upper')]];
     const full = cuts.length >= 3 || (!(closed && cuts.length === 2) && (!second || named || (variable && !closed)));
-    if (full) args.splice(1,0,['переменная','Переменная интегрирования']);
+    if (full) args.splice(1,0,[tr('hint.variable'),tr('hint.integrateBy')]);
     example = full ? 'int(t²; t; 0; 1)' : 'int(x²; 0; 1)';
   } else if (name === 'diffn' || (name === 'diff' && cuts.length >= 3)) {
     const full = cuts.length >= 3 || (named && cuts.length >= 2) || (!closed && (!second || named));
-    args = [expr,['порядок','Целое число от 1 до 64'],point];
-    if (full) args.splice(1,0,['переменная','Переменная дифференцирования']);
+    args = [expr,[tr('hint.order'),tr('hint.orderRange')],point];
+    if (full) args.splice(1,0,[tr('hint.variable'),tr('hint.differentiateBy')]);
     if (closed && cuts.length === args.length-2) args.pop();
     const x = complex ? 'z' : 'x';
     example = name+'('+x+'³; '+(full ? x+'; ' : '')+'2'+(args.at(-1) === point ? '; 3' : '')+')';
@@ -114,13 +115,13 @@ export function argumentHint(text, cursor, complex = false, timeAxis) {
     const alias = name.startsWith('d/d');
     const full = !alias && (cuts.length >= 2 || !second || named);
     args = [expr,point];
-    if (full) args.splice(1,0,['переменная','Переменная дифференцирования']);
+    if (full) args.splice(1,0,[tr('hint.variable'),tr('hint.differentiateBy')]);
     const x = alias ? name.at(-1) : 'x';
     example = name+'('+x+'²; '+(full ? x+'; ' : '')+'2)';
   }
   if (timeAxis && (name.startsWith('diff') || name.startsWith('d/d'))) {
     if (args.at(-1) === point) args.pop();
-    if (name === 'diffn') args[args.length-1] = ['порядок','В уравнении доступны порядки 1 и 2'];
+    if (name === 'diffn') args[args.length-1] = [tr('hint.order'),tr('hint.equationOrder')];
     example = 'diff(u; '+timeAxis+') = 0.1diffn(u; x; 2)';
   }
   return { name, args, index, example };
@@ -170,9 +171,9 @@ function updateHint(input) {
     signature.append(')');
     const description = line('argument');
     const current = document.createElement('b');
-    current.textContent = (index+1)+' из '+args.length;
-    description.append(current,' · '+(args[index]?.[1] ?? 'Лишний аргумент'));
-    line('example').textContent = 'Например, '+example;
+    current.textContent = (index+1)+tr('hint.of')+args.length;
+    description.append(current,' · '+(args[index]?.[1] ?? tr('hint.extra')));
+    line('example').textContent = tr('hint.example')+example;
   }
   hint.hidden = false;
   input.setAttribute('aria-describedby',hint.id);

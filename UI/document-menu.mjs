@@ -1,8 +1,8 @@
-import { examples } from 'examples';
+import { tr } from '../i18n.mjs';
 import { icon } from 'icons';
 import { project } from 'project';
 
-export function setupDocumentMenu(showMenu, closeMenu, select) {
+export function setupDocumentMenu(showMenu, closeMenu, select, toast) {
   const trigger = document.querySelector('#document');
   const menu = document.querySelector('#doc-menu');
   const main = menu.querySelector('#doc-main');
@@ -59,16 +59,9 @@ export function setupDocumentMenu(showMenu, closeMenu, select) {
     previous.className = 'back';
     previous.innerHTML = icon('left');
     previous.append(label);
-    previous.setAttribute('aria-label', 'Назад к темам');
+    previous.setAttribute('aria-label', 'menu.back');
     previous.onclick = back;
     group.append(previous);
-    for (const { id, title, create } of examples[group.id]) {
-      const item = document.createElement('button');
-      item.id = id;
-      item.textContent = title;
-      item.onclick = () => select(create());
-      group.append(item);
-    }
     menu.append(group);
     button.setAttribute('aria-haspopup', 'menu');
     button.setAttribute('aria-expanded', false);
@@ -91,16 +84,42 @@ export function setupDocumentMenu(showMenu, closeMenu, select) {
   menu.onscroll = () => {
     if (topic && !main.hidden && menu.scrollTop !== scrollAtOpen) reset();
   };
-  trigger.onclick = e => {
+  const items = new Map();
+  function translate() {
+    for (const [item, title] of items) item.textContent = tr(title);
+  }
+  async function prepare() {
+    if (items.size) return true;
+    let examples;
+    try { ({ examples } = await import('examples')); }
+    catch { toast(tr('app.moduleError')); return false; }
+    if (items.size) return true;
+    for (const group of menu.querySelectorAll('.submenu')) {
+      for (const { id, title, create } of examples[group.id]) {
+        const item = document.createElement('button');
+        item.id = id;
+        item.tabIndex = -1;
+        item.setAttribute('role', 'menuitem');
+        item.onclick = () => select(create());
+        group.append(item);
+        items.set(item, title);
+      }
+    }
+    translate();
+    return true;
+  }
+  trigger.onclick = async e => {
+    if (!await prepare()) return;
     showMenu(trigger, menu);
     if (menu.hidden) return;
     menu.scrollTop = 0;
     if (!e.detail) main.querySelector('button').focus();
   };
-  trigger.onkeydown = e => {
+  trigger.onkeydown = async e => {
     if (e.key === 'Tab' && !menu.hidden) closeMenu();
     if (!['ArrowDown','ArrowUp'].includes(e.key)) return;
     e.preventDefault();
+    if (!await prepare()) return;
     if (menu.hidden) showMenu(trigger, menu);
     reset();
     (e.key === 'ArrowDown' ? main.firstElementChild : main.lastElementChild).focus();
@@ -129,5 +148,5 @@ export function setupDocumentMenu(showMenu, closeMenu, select) {
     e.preventDefault();
     e.stopPropagation();
   };
-  return reset;
+  return { reset, translate };
 }

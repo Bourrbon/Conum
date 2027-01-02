@@ -1,3 +1,4 @@
+import { tr } from '../i18n.mjs';
 export function setupPanel() {
   const panel = document.querySelector('#panel');
   const handle = document.querySelector('#panel-resizer');
@@ -29,11 +30,12 @@ export function setupPanel() {
     } catch { /* Keep the width for this session. */ }
   }
   handle.setAttribute('aria-valuemin', minWidth);
-  new ResizeObserver(() => {
+  function describeWidth() {
     if (!handle.offsetWidth) return;
     handle.setAttribute('aria-valuenow', panel.offsetWidth);
-    handle.setAttribute('aria-valuetext', panel.offsetWidth + ' пикс.');
-  }).observe(panel);
+    handle.setAttribute('aria-valuetext', panel.offsetWidth + tr('panel.pixels'));
+  }
+  new ResizeObserver(describeWidth).observe(panel);
   window.addEventListener('resize', resize);
   resize();
 
@@ -73,4 +75,5 @@ export function setupPanel() {
   };
   document.querySelector('#collapse').onclick = () => document.body.classList.add('collapsed');
   document.querySelector('#expand-panel').onclick = () => document.body.classList.remove('collapsed');
+  return describeWidth;
 }

@@ -1,3 +1,4 @@
+import { tr } from '../i18n.mjs';
 import { linearCalls, linearOperation, matrix } from './linear.mjs';
 import { equationInfo, leibniz, leibnizNode, settingsFor, solveEquation, stateOp } from './differential.mjs';
 
@@ -30,28 +31,28 @@ export const isVariadic = token => Object.hasOwn(variadic, token);
 export const isBuiltin = token => Object.hasOwn(complexFunctions, token) || isVariadic(token) || linearCalls.includes(token) || token === 'approx';
 const polynomial = 56;
 export const approximationMethods = {
-  leastSquares: { op: polynomial, name: 'Полином · МНК', label: 'Степень', degree: 3, min: 0, max: 16 },
-  taylor: { op: 57, name: 'Ряд Тейлора', label: 'Степень', degree: 5, min: 0, max: 32, centered: true },
-  fourier: { op: 58, name: 'Ряд Фурье', label: 'Гармоник', degree: 5, min: 0, max: 32 },
-  spline: { op: 59, name: 'Кубический сплайн', label: 'Участков', degree: 8, min: 1, max: 32 },
-  pade: { op: 60, name: 'Паде', label: 'Числитель', degree: 4, min: 0, max: 8, centered: true },
+  leastSquares: { op: polynomial, name: 'expr.leastSquares', label: 'key.power', degree: 3, min: 0, max: 16 },
+  taylor: { op: 57, name: 'expr.taylor', label: 'key.power', degree: 5, min: 0, max: 32, centered: true },
+  fourier: { op: 58, name: 'example.fourier', label: 'expr.harmonics', degree: 5, min: 0, max: 32 },
+  spline: { op: 59, name: 'expr.spline', label: 'expr.segments', degree: 8, min: 1, max: 32 },
+  pade: { op: 60, name: 'expr.pade', label: 'expr.numerator', degree: 4, min: 0, max: 8, centered: true },
 };
 export function approximationSettings(method, settings = {}) {
-  if (!Object.hasOwn(approximationMethods,method)) throw Error('Выберите метод аппроксимации');
+  if (!Object.hasOwn(approximationMethods,method)) throw Error(tr('expr.chooseApprox'));
   const spec = approximationMethods[method];
   const degree = settings.degree ?? spec.degree;
   if (!Number.isInteger(degree) || degree < spec.min || degree > spec.max)
-    throw Error(spec.label + ' — целое число от ' + spec.min + ' до ' + spec.max);
+    throw Error(tr(spec.label) + tr('expr.integerRange') + spec.min + tr('expr.to') + spec.max);
   const result = { method, degree };
   if (method === 'pade') {
     const d = settings.denominator ?? 4;
-    if (!Number.isInteger(d) || d < 1 || d > 8) throw Error('Степень знаменателя должна быть от 1 до 8');
+    if (!Number.isInteger(d) || d < 1 || d > 8) throw Error(tr('expr.denominator'));
     result.denominator = d;
   }
   if (spec.centered) {
     const center = settings.center ?? '';
     if ((typeof center !== 'string' && !Number.isFinite(center)) || String(center).length > 32)
-      throw Error('Укажите центр разложения');
+      throw Error(tr('expr.center'));
     result.center = String(center);
   }
   return result;
@@ -166,12 +167,12 @@ function tokenize(source, positions, offset = 0, draft = false, complex = false,
   for (const match of source.matchAll(equation ? equationPattern : complex ? complexPattern : pattern)) {
     const part = match[0];
     if (!part.trim()) continue;
-    if (tokens.length >= tokenLimit) throw Error('Выражение слишком длинное');
+    if (tokens.length >= tokenLimit) throw Error(tr('expr.tooLong'));
     if (numeric(part)) {
       if (!Number.isFinite(+part) || numeric(tokens.at(-1)))
-        throw Error('Проверьте запись числа');
+        throw Error(tr('expr.number'));
     } else if (!"+-*/^(){};'|!".includes(part) && !/^[a-z∂]/.test(part) && !(draft && part === '□')) {
-      throw Error('Лишний символ «' + part + '»');
+      throw Error(tr('expr.extraCharacter') + part + '»');
     }
     tokens.push(part);
     positions?.push(offset + match.index);
@@ -192,10 +193,10 @@ function parseRow(text, functionNames, spatial = false, draft = false, equation,
   const builtins = complex ? complexFunctions : functions;
   const parameter = name => isParameter(name) && !(spatial && name === 'z') && !(complex && name === 'i');
   const coordinate = name => name === 'x' || name === 'y' || (spatial && name === 'z');
-  if (text.length > 512) throw Error('Выражение слишком длинное');
+  if (text.length > 512) throw Error(tr('expr.tooLong'));
   const sides = text.split('=').map(s => s.trim());
-  if (sides.length > 2) throw Error('В строке допустим один знак равенства');
-  if (sides.some(s => !s)) throw Error('Введите выражение с каждой стороны знака равенства');
+  if (sides.length > 2) throw Error(tr('expr.oneEquals'));
+  if (sides.some(s => !s)) throw Error(tr('expr.bothSides'));
   const dependencies = new Set();
   let algebra = false;
   let axes = new Set();
@@ -211,7 +212,7 @@ function parseRow(text, functionNames, spatial = false, draft = false, equation,
     let index = 0, bars = 0;
     function group() {
       const arg = expression();
-      if (tokens[index++] !== ')') throw Error('Не хватает закрывающей скобки');
+      if (tokens[index++] !== ')') throw Error(tr('expr.closeParenthesis'));
       return arg;
     }
     // Read a local name before parsing the body. Limits and evaluation
@@ -266,9 +267,9 @@ function parseRow(text, functionNames, spatial = false, draft = false, equation,
         separators.length === 2 || (separators.length === 1 && tokens[end+2] === ')' && namedAxis));
       let binder = alias ? token.at(-1) : explicit ? candidate : undefined;
       if (complex && !integrate && (binder === 'x' || binder === 'y'))
-        throw Error('Для комплексной функции укажите z или локальную переменную');
+        throw Error(tr('expr.complexVariable'));
       if (explicit && (!(coordinate(binder) || parameter(binder)) || ![';', ')'].includes(tokens[end + 2])))
-        throw Error('Укажите переменную вторым аргументом, например y');
+        throw Error(tr('expr.secondArgument'));
       const outer = axes;
       axes = new Set();
       const named = binder && (!coordinate(binder) || (complex && binder !== 'z'));
@@ -285,7 +286,7 @@ function parseRow(text, functionNames, spatial = false, draft = false, equation,
       if (!integrate) {
         let arg, order;
         if (ordered) {
-          if (tokens[index++] !== ';') throw Error('Укажите порядок производной, например diffn(x^3; x; 2)');
+          if (tokens[index++] !== ';') throw Error(tr('expr.order'));
           order = expression();
         }
         const atPoint = tokens[index] !== ')';
@@ -293,18 +294,18 @@ function parseRow(text, functionNames, spatial = false, draft = false, equation,
           index++;
           arg = binder === equation?.timeAxis ? implicitAxis('y') : variable(binder);
         } else {
-          if (tokens[index++] !== ';') throw Error('Пример производной в точке — diff(y^2; y; 3)');
+          if (tokens[index++] !== ';') throw Error(tr('expr.pointDerivative'));
           arg = group();
         }
         const call = { ...scope, token: ordered ? token : 'diff', op: derivative, partial, arg, order };
         if (equation?.timeAxis && (body.op === stateOp || body.spatialOrder)) {
-          if (atPoint) throw Error('Для второй производной в уравнении используйте diffn('+equation.symbol+'; x; 2)');
+          if (atPoint) throw Error(tr('expr.secondDerivative')+equation.symbol+'; x; 2)');
           const x = binder === 'x';
           if ((!x && binder !== equation.timeAxis) || (x ? body.value : body.spatialOrder))
-            throw Error('В уравнении используйте производные по x или по '+equation.timeAxis+' без смешанных производных');
+            throw Error(tr('expr.axes')+equation.timeAxis+tr('expr.mixed'));
           const n = (body.spatialOrder ?? body.value) + (order ? order.value : 1);
           if ((order && (order.op !== 0 || !(order.value > 0))) || !Number.isInteger(n) || n < 1 || n > (x ? 4 : 2))
-            throw Error('Для УЧП доступны порядки 1, 2 или 4 по x и до 2 по времени');
+            throw Error(tr('expr.pdeOrders'));
           // Nested calls such as diff(diff(u;x);x) add to the inner order.
           const key = x ? 'space' : 'order';
           equation[key] = Math.max(equation[key],n);
@@ -314,7 +315,7 @@ function parseRow(text, functionNames, spatial = false, draft = false, equation,
         return call;
       }
       const limit = () => {
-        if (tokens[index++] !== ';') throw Error('Укажите оба предела, например int(x^2; 0; 1)');
+        if (tokens[index++] !== ';') throw Error(tr('expr.limits'));
         // Keep the sign in the typeset formula but emit a single literal.
         const sign = tokens[index] === '+' || tokens[index] === '-' ? tokens[index] : '';
         const pos = index + Number(!!sign);
@@ -327,20 +328,20 @@ function parseRow(text, functionNames, spatial = false, draft = false, equation,
         return expression();
       };
       const left = limit(), arg = limit();
-      if (tokens[index++] !== ')') throw Error('Проверьте пределы интегрирования и скобки');
+      if (tokens[index++] !== ')') throw Error(tr('expr.checkLimits'));
       if (Math.abs(left.value) === Infinity && left.value === arg.value)
-        throw Error('Укажите разные пределы интегрирования для бесконечного интервала');
+        throw Error(tr('expr.infiniteLimits'));
       return { ...scope, integral, left, arg };
     }
     function summation() {
       index++;
       const [end] = separatorsAtLevel();
       const binder = tokens[end + 1];
-      const hint = 'Пример суммы — sum(n^2; n; 1; 10)';
+      const hint = tr('expr.sum');
       if (tokens[end] !== ';' || tokens[end+2] !== ';') throw Error(hint);
       if (!parameter(binder) && !(draft && binder === '□'))
-        throw Error('Укажите индекс суммы, например n или k');
-      if (locals.filter(item => item.op === local).length >= 5) throw Error('Допустимо до пяти вложенных сумм');
+        throw Error(tr('expr.index'));
+      if (locals.filter(item => item.op === local).length >= 5) throw Error(tr('expr.nesting'));
       locals.push({ name: binder, op: local });
       const body = expression();
       locals.pop();
@@ -353,9 +354,9 @@ function parseRow(text, functionNames, spatial = false, draft = false, equation,
     }
     function argumentList(token) {
       const vector = token === '{';
-      const solveHint = 'Укажите матрицу A и вектор b, например solve(A, b)';
+      const solveHint = tr('expr.solve');
       if (vector || linearCalls.includes(token)) algebra = true;
-      if (complex) throw Error((vector ? 'Векторы доступны' : token + ' доступна') + ' только в 2D и обычном 3D');
+      if (complex) throw Error((vector ? tr('expr.vectors') : token + tr('expr.available')) + tr('expr.realOnly'));
       if (!vector) index++;
       const args = [], separators = [];
       const fitting = token === 'approx', outer = axes;
@@ -364,14 +365,14 @@ function parseRow(text, functionNames, spatial = false, draft = false, equation,
       if (fitting) axes = new Set();
       while (true) {
         if (!tokens[index] || [';', ')', '}'].includes(tokens[index])) {
-          if (vector) throw Error('Укажите элемент вектора, например {f_1, f_2}');
+          if (vector) throw Error(tr('expr.element'));
           if (token === 'solve') throw Error(solveHint);
-          throw Error('Укажите аргумент ' + token + ', например ' + token + (fitting ? '(x; -1; 1)' : '(x, 0)'));
+          throw Error(tr('expr.argument') + token + tr('expr.example') + token + (fitting ? '(x; -1; 1)' : '(x, 0)'));
         }
         args.push(expression());
         if (fitting && args.length === 1) {
           if (axes.size > 1 || axes.has('z') || (!spatial && axes.has('y')))
-            throw Error('Для approx нужна функция одной переменной' + (spatial ? ' x или y' : ' x'));
+            throw Error(tr('expr.univariate') + (spatial ? tr('expr.xy') : ' x'));
           axis = axes.has('y') ? 'y' : 'x';
           outer.add(axis);
           axes.clear();
@@ -380,14 +381,14 @@ function parseRow(text, functionNames, spatial = false, draft = false, equation,
         separators.push(positions[index++]);
       }
       if (vector) {
-        if (tokens[index++] !== '}') throw Error('Не хватает закрывающей скобки }');
+        if (tokens[index++] !== '}') throw Error(tr('expr.closeBrace'));
         return { args, separators, close: positions[index-1] };
       }
-      if (tokens[index++] !== ')') throw Error('Не хватает закрывающей скобки');
+      if (tokens[index++] !== ')') throw Error(tr('expr.closeParenthesis'));
       if (!draft && token === 'solve' && args.length !== 2) throw Error(solveHint);
       if (fitting) {
-        if (!draft && args.length !== 3) throw Error('Пример аппроксимации — approx(sin(x); -pi; pi)');
-        if (axes.size) throw Error('Границы аппроксимации должны быть числами или параметрами');
+        if (!draft && args.length !== 3) throw Error(tr('expr.approximation'));
+        if (axes.size) throw Error(tr('expr.approxBounds'));
         axes = outer;
         return { op: polynomial, args, separators, approximation, axis };
       }
@@ -395,7 +396,7 @@ function parseRow(text, functionNames, spatial = false, draft = false, equation,
     }
     function expression(min = 0) {
       const first = index, at = positions[index], token = tokens[index++];
-      if (token === undefined) throw Error('Введите число, переменную или функцию');
+      if (token === undefined) throw Error(tr('expr.expectedInput'));
       let node;
       if (equation && leibniz.test(token)) node = leibnizNode(token,equation);
       else if (equation && token === equation.symbol) {
@@ -419,10 +420,10 @@ function parseRow(text, functionNames, spatial = false, draft = false, equation,
       } else if (token === equation?.timeAxis || (fieldAxis && fieldAxis !== 'x' && token === fieldAxis)) {
         node = implicitAxis('y');
       } else if ((equation || fieldAxis) && (token === 'y' || token === 'z' && spatial)) {
-        throw Error('Укажите '+(fieldAxis ?? (equation?.timeAxis ? 'x, '+equation.timeAxis : 'x'))+' как независимую переменную');
+        throw Error(tr('expr.specify')+(fieldAxis ?? (equation?.timeAxis ? 'x, '+equation.timeAxis : 'x'))+tr('expr.independent'));
       } else if (numeric(token)) node = { op: 0, value: +token };
       else if (token === 'inf' || token === 'infinity')
-        throw Error('∞ можно указать только как отдельный предел интегрирования');
+        throw Error(tr('expr.infinity'));
       else if (draft && token.endsWith('□')) node = {};
       else if (complex && token === 'i') node = { op: imaginary, value: 1 };
       else if (coordinate(token)) node = variable(token);
@@ -434,7 +435,7 @@ function parseRow(text, functionNames, spatial = false, draft = false, equation,
       else if (token === '|') {
         ++bars;
         node = { op: functions.abs, arg: expression() };
-        if (tokens[index++] !== '|') throw Error('Не хватает закрывающего знака модуля');
+        if (tokens[index++] !== '|') throw Error(tr('expr.absolute'));
         --bars;
       } else if (token === 'sum') node = summation();
       else if (token === '+' || token === '-') {
@@ -445,23 +446,23 @@ function parseRow(text, functionNames, spatial = false, draft = false, equation,
       } else if (isVariadic(token) || linearCalls.includes(token) || token === 'approx' || token === '{') {
         node = argumentList(token);
       } else if (Object.hasOwn(builtins, token)) {
-        if (tokens[index] === undefined) throw Error('Нужен аргумент ' + token + (complex ? '(z)' : '(x)'));
+        if (tokens[index] === undefined) throw Error(tr('expr.argumentRequired') + token + (complex ? '(z)' : '(x)'));
         const arg = tokens[index] === '(' ? (index++, group()) : expression(3);
         node = { op: builtins[token], arg };
       } else if (locals.some(item => item.name === token)) {
         node = variable(token);
       } else if (parameter(token)) {
         if (complex && token === 'w' && !functionNames.has(token))
-          throw Error('Для ссылки на результат задайте функцию, например f(z) = z^2');
+          throw Error(tr('expr.defineComplex'));
         dependencies.add(token);
         node = { name: token };
         const signature = functionNames.get(token);
         if (tokens[index] === "'") {
           const primes = [];
           while (tokens[index] === "'") primes.push(positions[index++]);
-          if (!signature) throw Error('Сначала задайте функцию ' + token + '(x)');
-          if (signature.length > 1) throw Error('Укажите переменную, например diff(' + token + '; x)');
-          if (tokens[index++] !== '(') throw Error("Нужен аргумент " + token + "'(x)");
+          if (!signature) throw Error(tr('expr.defineFirst') + token + '(x)');
+          if (signature.length > 1) throw Error(tr('expr.chooseVariable') + token + '; x)');
+          if (tokens[index++] !== '(') throw Error(tr('expr.argumentRequired') + token + "'(x)");
           node = { op: derivative, binder: signature, prime: primes,
             body: { name: token, arg: implicitAxis(signature) }, arg: group() };
         } else if (signature) {
@@ -469,7 +470,7 @@ function parseRow(text, functionNames, spatial = false, draft = false, equation,
             index++;
             if (signature === 'xy') {
               node.arg = expression();
-              if (tokens[index] !== ';') throw Error('Укажите две координаты, например ' + token + '(2; 3)');
+              if (tokens[index] !== ';') throw Error(tr('expr.coordinates') + token + '(2; 3)');
               node.separator = positions[index++];
               node.second = group();
             } else node.arg = group();
@@ -478,7 +479,7 @@ function parseRow(text, functionNames, spatial = false, draft = false, equation,
             if (signature === 'xy') node.second = variable('y');
           }
         }
-      } else throw Error('Ожидается число, переменная или функция');
+      } else throw Error(tr('expr.expected'));
 
       // Retain the written expression for typesetting before evaluation.
       // Implicit coordinates have no source tokens.
@@ -493,7 +494,7 @@ function parseRow(text, functionNames, spatial = false, draft = false, equation,
       // Postfix factorial binds more tightly than powers and unary signs.
       if (tokens[index] === '!') {
         node = { op: gamma, token: '!', at: positions[index++], arg: node };
-        if (tokens[index] === '!') throw Error('Двойной факториал не поддерживается');
+        if (tokens[index] === '!') throw Error(tr('expr.doubleFactorial'));
       }
       while (index < tokens.length && ![')', '}', ';'].includes(tokens[index])) {
         if (bars && tokens[index] === '|') break;
@@ -508,16 +509,16 @@ function parseRow(text, functionNames, spatial = false, draft = false, equation,
       return node;
     }
     const root = expression();
-    if (index !== tokens.length) throw Error(tokens[index] === ';' ? 'Лишний разделитель' : 'Лишняя закрывающая скобка');
+    if (index !== tokens.length) throw Error(tokens[index] === ';' ? tr('expr.separator') : tr('expr.extraParenthesis'));
     return root;
   }
 
   if (text.includes('≤')) {
     const limits = text.split(/\s*≤\s*/);
     if (sides.length !== 1 || limits.length !== 3 || limits[1] !== 'x')
-      throw Error('Укажите интервал в виде a ≤ x ≤ b');
+      throw Error(tr('expr.interval'));
     const left = parse(limits[0]), arg = parse(limits[2], text.lastIndexOf(limits[2]));
-    if (axes.size) throw Error('Границы интервала должны быть числами');
+    if (axes.size) throw Error(tr('expr.intervalBounds'));
     return { kind: 'interval', dependencies, integralCount, algebra, root: { left, arg },
       formula: [left, '≤', { token: 'x', at: text.indexOf('x', text.indexOf('≤')) }, '≤', arg] };
   }
@@ -531,8 +532,8 @@ function parseRow(text, functionNames, spatial = false, draft = false, equation,
   const base = { dependencies, root, integralCount, approximationCount, algebra, formula: [root] };
   if (root.token === '{') {
     const name = sides.length === 2 ? sides[0] : undefined;
-    if (name && !parameter(name)) throw Error('Задайте вектор в виде v_1 = {f_1, f_2}');
-    if (axes.has(spatial ? 'z' : 'y')) throw Error('Для элементов вектора используйте ' + (spatial ? 'x и y' : 'x'));
+    if (name && !parameter(name)) throw Error(tr('expr.vector'));
+    if (axes.has(spatial ? 'z' : 'y')) throw Error(tr('expr.vectorElements') + (spatial ? tr('expr.axesXY') : 'x'));
     if (name) base.formula.unshift({ token: name, at: 0 }, '=');
     const signature = ['x', 'y'].filter(axis => axes.has(axis)).join('');
     return { ...base, kind: 'vector', name, signature };
@@ -552,13 +553,13 @@ function parseRow(text, functionNames, spatial = false, draft = false, equation,
     base.formula.unshift({ token: name, at: 0, open, close: lhs.indexOf(')'), arg: axis(signature[0]),
       second: signature === 'xy' ? axis('y') : undefined, separator: lhs.indexOf(';') }, '=');
     for (const key of axes) if (!signature.includes(key))
-      throw Error('Координата ' + key + ' не указана в аргументах ' + name);
+      throw Error(tr('expr.coordinate') + key + tr('expr.missingArgument') + name);
     return { ...base, kind: 'explicit', name, signature };
   }
   base.formula.unshift({ token: lhs, at: 0 }, '=');
   if (complex) {
     if (lhs === 'w' || lhs === 'z') return { ...base, kind: 'explicit' };
-    if (!parameter(lhs)) throw Error('Задайте функцию в виде f(z) = z^2 + i');
+    if (!parameter(lhs)) throw Error(tr('expr.complexFunction'));
     return axes.size ? { ...base, kind: 'explicit', name: lhs, signature: 'z' } :
       { ...base, kind: 'variable', name: lhs, literal: literal.test(rhs) };
   }
@@ -577,7 +578,7 @@ function parseRow(text, functionNames, spatial = false, draft = false, equation,
   base.algebra = algebra;
   base.formula[0] = left;
   integralCount = base.integralCount;
-  if (!axes.size) throw Error(spatial ? 'Для уравнения нужна координата x, y или z' : 'Для уравнения нужна переменная x или y');
+  if (!axes.size) throw Error(spatial ? tr('expr.spatialEquation') : tr('expr.planeEquation'));
   // These outer operations preserve the zero set but can erase its sign
   // changes, e.g. (x^2 + y^2 - 1)^2 = 0 or abs(x) = 0.
   if (root.value === 0 || left.value === 0) {
@@ -597,14 +598,14 @@ export function matrixEntry(source, spatial) {
   const value = source.trim() || '0';
   const text = normalize(value);
   if (text.includes('=') || parseRow(text, new Map(), spatial).kind !== 'value')
-    throw Error('Введите число, параметр или числовое выражение');
+    throw Error(tr('expr.numeric'));
   return value.includes(',') ? text : value;
 }
 
 // The surrounding expression may still be unfinished when a template is inserted.
 export function checkExpressionSize(source) {
   const text = normalize(source);
-  if (source.length > 512 || text.length > 512) throw Error('В одной строке может быть до 512 символов');
+  if (source.length > 512 || text.length > 512) throw Error(tr('app.lengthLimit'));
   for (const side of text.split('=')) tokenize(side);
 }
 
@@ -663,26 +664,26 @@ export function draftFormula(text, offsets, names, spatial) {
 
 function ruleSettings(settings, node) {
   const { method, intervals, tolerance } = { ...defaultIntegral, ...settings };
-  if (!Object.hasOwn(rules, method)) throw Error('Выберите метод интегрирования');
+  if (!Object.hasOwn(rules, method)) throw Error(tr('expr.integration'));
   if (method === 'kronrod') {
     const eps = Number(String(tolerance).replace(',', '.'));
-    if (!(eps >= 1e-12 && eps <= .1)) throw Error('Допуск ε должен быть от 10⁻¹² до 0,1');
+    if (!(eps >= 1e-12 && eps <= .1)) throw Error(tr('expr.tolerance'));
     return [rules[method], eps];
   }
   const n = Number(intervals);
   if (gaussianRule(method)) {
     const rays = [node.left, node.arg].filter(limit => Math.abs(limit.value) === Infinity).length;
     if (method === 'hermite' && rays !== 2)
-      throw Error('Для квадратуры Гаусса — Эрмита задайте пределы −∞ и +∞');
+      throw Error(tr('expr.hermite'));
     if (method === 'laguerre' && rays !== 1)
-      throw Error('Для квадратуры Гаусса — Лагерра нужен один бесконечный предел');
+      throw Error(tr('expr.laguerre'));
     if (!Number.isInteger(n) || n < 1 || n > 128)
-      throw Error('Число узлов N должно быть целым от 1 до 128');
+      throw Error(tr('expr.nodes'));
     return [rules[method], n];
   }
   if (!Number.isInteger(n) || n < 1 || n > 100000)
-    throw Error('Число разбиений N должно быть целым от 1 до 100 000');
-  if (method === 'simpson' && n % 2) throw Error('Для метода Симпсона задайте чётное N');
+    throw Error(tr('expr.intervals'));
+  if (method === 'simpson' && n % 2) throw Error(tr('expr.even'));
   return [rules[method], n];
 }
 
@@ -755,8 +756,8 @@ function checkGammaInterval(body, args, split, node, bindings, evaluate) {
   if (pole < Math.min(a,b)) return;
   const x = node.binder;
   const fn = factorial ? x + '!' : 'Γ(' + x + ')';
-  const error = Error('Интеграл расходится. У ' + fn + ' полюс при ' + x + ' = ' +
-    String(pole).replace('-', '−') + '. Измените пределы интегрирования.');
+  const error = Error(tr('expr.divergent') + fn + tr('expr.pole') + x + ' = ' +
+    String(pole).replace('-', '−') + tr('expr.changeLimits'));
   const lower = a < b ? node.left : node.arg;
   const upper = a < b ? node.arg : node.left;
   if (factorial && Math.max(a,b) > 0 && bindings.get(lower.name)?.literal &&
@@ -771,7 +772,7 @@ function encode(root, bindings, options = {}, evaluate, timings, { parameter, ve
   const { integrals = [], cache = [], approximations = [], fits = [] } = options;
   const locals = parameter ? [parameter] : [], scopes = [];
   function emit(code, op, value = 0) {
-    if (code.length >= 512) throw Error('Выражение слишком длинное');
+    if (code.length >= 512) throw Error(tr('expr.tooLong'));
     code.push(op, value);
   }
   function constant(code, value) {
@@ -781,7 +782,7 @@ function encode(root, bindings, options = {}, evaluate, timings, { parameter, ve
     if (value.re) emit(code, binary['+']);
   }
   function append(code, part) {
-    if (code.length + part.length > 512) throw Error('Выражение слишком длинное');
+    if (code.length + part.length > 512) throw Error(tr('expr.tooLong'));
     code.push(...part);
   }
   // Substituted arguments skip both sum and calculus bindings introduced
@@ -830,7 +831,7 @@ function encode(root, bindings, options = {}, evaluate, timings, { parameter, ve
     for (const arg of args) {
       const binding = arg.name && bindings.get(arg.name);
       if (arg.data) {
-        if (matrix(arg.data)) throw Error('Укажите вектор вместо матрицы');
+        if (matrix(arg.data)) throw Error(tr('expr.vectorRequired'));
         for (const value of arg.data) emit(code,0,value);
         count += arg.data.length;
       } else if (arg.token === '{') count += argumentsInto(arg.args, code);
@@ -845,9 +846,9 @@ function encode(root, bindings, options = {}, evaluate, timings, { parameter, ve
     return count;
   }
   function visit(node, code) {
-    if (node.data || node.linear) throw Error('Здесь требуется число или скалярная функция');
+    if (node.data || node.linear) throw Error(tr('expr.scalar'));
     if (node.token === '{' || (node.name && bindings.get(node.name)?.kind === 'vector'))
-      throw Error('Передайте вектор в max, min, avg или geom_mean');
+      throw Error(tr('expr.aggregate'));
     if (node.positive) return visit(node.arg, code);
     if (node.symbol) {
       const at = scopes.lastIndexOf(node.symbol);
@@ -859,18 +860,18 @@ function encode(root, bindings, options = {}, evaluate, timings, { parameter, ve
       const { method, degree, denominator, center: raw } = approximationSettings(settings.method,settings);
       const { op } = approximationMethods[method];
       const parameter = method === 'pade' ? 16*degree+denominator : degree;
-      if (!evaluate?.approximate) throw Error('Для аппроксимации требуется вычислительное ядро');
+      if (!evaluate?.approximate) throw Error(tr('expr.kernel'));
       // The sampled expression has its own independent coordinate. Only the
       // resulting approximation is evaluated in the enclosing diff/int scope.
       const [body, lower, upper] = node.args.map(item => encode(item,bindings,options,evaluate,timings));
-      if (dynamic(lower) || dynamic(upper)) throw Error('Укажите постоянные границы аппроксимации');
+      if (dynamic(lower) || dynamic(upper)) throw Error(tr('expr.constantBounds'));
       const a = evaluate(lower), b = evaluate(upper);
-      if (!(a < b && Number.isFinite(b-a))) throw Error('Для approx нужны конечные границы a < b');
+      if (!(a < b && Number.isFinite(b-a))) throw Error(tr('expr.finiteBounds'));
       const step = (b-a)/256;
-      if (a+step === a || b-step === b) throw Error('Отрезок слишком мал для 257 различных узлов. Увеличьте его длину.');
+      if (a+step === a || b-step === b) throw Error(tr('expr.shortInterval'));
       const { axis } = node;
       const center = raw?.trim() ? Number(raw.trim().replace(',','.').replace('−','-')) : a+(b-a)/2;
-      if (!(center >= a && center <= b)) throw Error('Укажите числовой центр разложения внутри отрезка или оставьте поле пустым');
+      if (!(center >= a && center <= b)) throw Error(tr('expr.centerRange'));
       const key = 'approx' + index;
       let fit = cache[key];
       if (!fit || fit.method !== method || fit.parameter !== parameter || fit.center !== center ||
@@ -888,7 +889,7 @@ function encode(root, bindings, options = {}, evaluate, timings, { parameter, ve
     }
     if (node.args) {
       const count = argumentsInto(node.args, code);
-      if (count < 2) throw Error('Для ' + node.token + ' нужны хотя бы два аргумента');
+      if (count < 2) throw Error(tr('expr.function') + node.token + tr('expr.twoMinimum'));
       return emit(code, node.op, count);
     }
     if (node.op === sum) {
@@ -897,12 +898,12 @@ function encode(root, bindings, options = {}, evaluate, timings, { parameter, ve
         visit(limit, part);
         if (!evaluate || dynamic(part)) return part;
         const value = evaluate(new Float64Array(part));
-        if (!Number.isSafeInteger(Math.trunc(value))) throw Error('Проверьте границы суммы');
+        if (!Number.isSafeInteger(Math.trunc(value))) throw Error(tr('expr.sumBounds'));
         return [0, value];
       });
       if (limits.every(part => part.length === 2 && !part[0]) &&
           Math.floor(limits[1][1]) - Math.ceil(limits[0][1]) >= 100000)
-        throw Error('Слишком много слагаемых. Максимум — 100 000');
+        throw Error(tr('expr.tooManyTerms'));
       const body = [];
       locals.push(node.binder);
       visit(node.body, body);
@@ -946,11 +947,11 @@ function encode(root, bindings, options = {}, evaluate, timings, { parameter, ve
           }
         }
         if (body.some((op,i) => !(i%2) && isDerivative(op)))
-          throw Error('Для повторной производной по одной переменной используйте diffn');
+          throw Error(tr('expr.repeated'));
         let n = order.length === 2 && order[0] === 0 ? order[1] : undefined;
         if (n === undefined && evaluate && !dynamic(order)) n = evaluate(new Float64Array(order));
         if (n !== undefined && (!Number.isInteger(n) || n < 1 || n > 64))
-          throw Error('Порядок производной должен быть целым числом от 1 до 64');
+          throw Error(tr('expr.orderRange'));
         if (n === 1) emit(args, derivative, body.length / 2);
         else {
           if (n === undefined) append(args, order);
@@ -959,7 +960,7 @@ function encode(root, bindings, options = {}, evaluate, timings, { parameter, ve
         }
       } else {
         if (body.some((op, i) => !(i % 2) && isIntegral(op)))
-          throw Error('Вложенный интеграл должен вычисляться независимо от внешних переменных');
+          throw Error(tr('expr.nestedIntegral'));
         const [op, parameter] = ruleSettings(integrals[index], node);
         if (evaluate && !evaluate.complex && !dynamic(args))
           checkGammaInterval(body, args, split, node, bindings, evaluate);
@@ -971,7 +972,7 @@ function encode(root, bindings, options = {}, evaluate, timings, { parameter, ve
         const timing = measure(new Float64Array(args), evaluate, cache[index]);
         cache[index] = timings[index] = timing;
         if (!finiteValue(timing.value))
-          throw Error('Интеграл не вычислен. Проверьте область определения, пределы и сходимость.');
+          throw Error(tr('expr.integralError'));
         return constant(code, timing.value);
       }
       if (index !== undefined && timings)
@@ -983,11 +984,11 @@ function encode(root, bindings, options = {}, evaluate, timings, { parameter, ve
       if (parameter && node.name === parameter)
         return emit(code, local, locals.length - 1);
       const binding = bindings.get(node.name);
-      if (!binding) throw Error('Не задано значение ' + node.name);
+      if (!binding) throw Error(tr('expr.missingValue') + node.name);
       if (binding.template) {
         const at = locals.lastIndexOf(binding.parameter);
         if (at < 0 && binding.value !== undefined) return constant(code, binding.value);
-        if (at < 0) throw Error('Используйте ' + node.name + ' в сумме по ' + binding.parameter);
+        if (at < 0) throw Error(tr('expr.use') + node.name + tr('expr.sumOver') + binding.parameter);
         return inline(code, binding.template, null, locals.length - 1 - at);
       }
       if (!node.arg) return constant(code, binding.value);
@@ -1043,12 +1044,12 @@ function foldArrays(root, bindings, options, evaluate, timings) {
       return undefined;
     }
     const value = evaluate(code);
-    if (!Number.isFinite(value)) throw Error('Элемент не определён в действительных числах');
+    if (!Number.isFinite(value)) throw Error(tr('expr.realElement'));
     return value;
   }
   function operation(op,args) {
     const values = args.map(number);
-    if (values.includes(undefined)) throw Error('Для этой операции нужны числа или параметры без свободных координат');
+    if (values.includes(undefined)) throw Error(tr('expr.noFreeAxes'));
     return linearOperation(op,...values);
   }
   function fold(original) {
@@ -1061,18 +1062,18 @@ function foldArrays(root, bindings, options, evaluate, timings) {
     if (node.token === '{') {
       const nested = original.args.every(item => item.token === '{');
       if (nested) {
-        if (node.args.some(item => !item.data || matrix(item.data))) throw Error('Для матрицы нужны строки из чисел или параметров');
+        if (node.args.some(item => !item.data || matrix(item.data))) throw Error(tr('expr.matrixRows'));
         const rows = node.args.map(item => item.data);
-        if (rows.some(row => row.length !== rows[0].length)) throw Error('В строках матрицы должно быть одинаковое число элементов');
-        if (rows.length*rows[0].length > 4096) throw Error('Матрица слишком велика');
+        if (rows.some(row => row.length !== rows[0].length)) throw Error(tr('expr.sameLength'));
+        if (rows.length*rows[0].length > 4096) throw Error(tr('expr.matrixSize'));
         return { data: rows };
       }
-      if (node.args.some(item => item.data && matrix(item.data))) throw Error('Матрица не может быть элементом вектора');
+      if (node.args.some(item => item.data && matrix(item.data))) throw Error(tr('expr.nestedMatrix'));
       if (node.args.some(item => item.token === '{' || (item.name && bindings.get(item.name)?.kind === 'vector'))) return node;
       const values = node.args.map(number);
       if (!values.includes(undefined)) {
         const data = values.flat();
-        if (data.length > 256) throw Error('Выражение слишком длинное');
+        if (data.length > 256) throw Error(tr('expr.tooLong'));
         return { data };
       }
     }
@@ -1091,7 +1092,7 @@ function foldArrays(root, bindings, options, evaluate, timings) {
 
 export function compile(source, integrals = [], evaluate) {
   const row = parseRow(normalize(source), new Map());
-  if (row.kind === 'interval') throw Error('Интервал задаётся отдельной строкой графика');
+  if (row.kind === 'interval') throw Error(tr('expr.intervalRow'));
   const bindings = new Map(), options = { integrals }, timings = evaluate ? [] : undefined;
   const root = row.algebra ? foldArrays(row.root,bindings,options,evaluate,timings) : row.root;
   return encode(root, bindings, options, evaluate, timings);
@@ -1101,8 +1102,8 @@ export function compile(source, integrals = [], evaluate) {
 // executed as JavaScript. Errors stay local to a definition and its users.
 export function solveRows(sources, evaluate, options = [], spatial = false) {
   const complex = spatial === 'complex';
-  const undefinedValue = complex ? 'Комплексное значение не определено' :
-    'Значение не определено в действительных числах';
+  const undefinedValue = complex ? tr('expr.complexUndefined') :
+    tr('expr.realUndefined');
   if (complex) {
     const calculate = evaluate;
     evaluate = code => {
@@ -1150,7 +1151,7 @@ export function solveRows(sources, evaluate, options = [], spatial = false) {
   function resolve(row) {
     if (!row.root) return row;
     if (solved.has(row)) return solved.get(row);
-    if (visiting.has(row)) return { error: 'Циклическая зависимость' };
+    if (visiting.has(row)) return { error: tr('expr.cycle') };
     visiting.add(row);
     let result;
     const timings = Array(row.integralCount);
@@ -1159,7 +1160,7 @@ export function solveRows(sources, evaluate, options = [], spatial = false) {
     try {
       const { name, kind, literal, dependencies } = row;
       let root = row.root;
-      if (duplicates.has(name)) throw Error('Имя ' + name + ' задано несколько раз');
+      if (duplicates.has(name)) throw Error(tr('expr.name') + name + tr('expr.duplicate'));
       const bindings = new Map(), missing = [];
       const subscript = kind === 'variable' ? name.match(/_([a-z])$/)?.[1] : undefined;
       let parameter = subscript && dependencies.has(subscript) && !functionNames.has(subscript)
@@ -1179,19 +1180,19 @@ export function solveRows(sources, evaluate, options = [], spatial = false) {
       if (!row.equation && !missing.length && (row.algebra || [...bindings.values()].some(binding => binding.data)))
         root = foldArrays(root,bindings,row.options,evaluate,timings);
       if (missing.length) {
-        result = { kind: 'error', error: 'Не заданы параметры', missing: [...new Set(missing)] };
+        result = { kind: 'error', error: tr('expr.missingParameters'), missing: [...new Set(missing)] };
       } else if (row.equation) {
         const checkBinding = binding => {
-          if (binding.data || binding.kind === 'vector') throw Error('Для уравнения нужны скалярные параметры и функции');
+          if (binding.data || binding.kind === 'vector') throw Error(tr('expr.equationScalar'));
         };
         for (const binding of bindings.values()) checkBinding(binding);
         const field = (source, axis, factor = 1) => {
           const text = normalize(source);
-          if (!text || /[=≤]/.test(text)) throw Error('Введите значение условия справа от знака равенства');
+          if (!text || /[=≤]/.test(text)) throw Error(tr('expr.conditionValue'));
           const part = parseRow(text,functionNames,spatial,false,undefined,axis);
-          if (part.algebra) throw Error('Для условия нужно скалярное выражение');
+          if (part.algebra) throw Error(tr('expr.conditionScalar'));
           for (const key of part.dependencies) {
-            if (!definitions.has(key)) throw Error('В условии не задан параметр '+key);
+            if (!definitions.has(key)) throw Error(tr('expr.conditionParameter')+key);
             const binding = resolve(definitions.get(key));
             if (binding.error) throw Error(binding.error);
             checkBinding(binding);
@@ -1203,19 +1204,19 @@ export function solveRows(sources, evaluate, options = [], spatial = false) {
         const compile = node => {
           const code = encode(node,bindings);
           if (code.some((op,i) => !(i%2) && isBlock(op)))
-            throw Error('В условиях и уравнениях используйте функции без вложенных численных операций');
+            throw Error(tr('expr.nestedOperations'));
           return code;
         };
         const code = solveEquation(root,row.equation,compile,field,evaluate,spatial,row.options?.cache);
         result = { kind, code };
       } else if (root.data) {
-        if (!['vector','variable','value'].includes(kind)) throw Error('Задайте вектор или матрицу отдельной строкой');
+        if (!['vector','variable','value'].includes(kind)) throw Error(tr('expr.separateArray'));
         const { data } = root;
         result = { kind: matrix(data) ? 'matrix' : 'vector', name, data, size: data.length };
       } else if (kind === 'interval') {
         const interval = [root.left, root.arg].map(node =>
           evaluate(encode(node, bindings, row.options, evaluate, timings)));
-        if (!interval.every(Number.isFinite)) throw Error('Проверьте границы интервала');
+        if (!interval.every(Number.isFinite)) throw Error(tr('expr.checkBounds'));
         result = { kind, interval };
       } else if (kind === 'vector') {
         const vector = encode(root, bindings, row.options, evaluate, timings, { vector: true });

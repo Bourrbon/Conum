@@ -1,6 +1,4 @@
-// Produce one offline HTML file. The import map keeps modules isolated,
-// and data URLs avoid cross-origin module and WASM fetches on file://.
-import { readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
@@ -13,6 +11,9 @@ if (process.argv.includes('--wasm')) {
 }
 
 const modules = {
+  app: 'UI/app.mjs',
+  i18n: 'i18n.mjs',
+  language: 'UI/language.mjs',
   linear: 'Numerical Methods/linear.mjs',
   differential: 'Numerical Methods/differential.mjs',
   expression: 'Numerical Methods/expression.mjs',
@@ -39,19 +40,86 @@ const modules = {
   arrows: 'UI/arrows.mjs',
   space: 'UI/space.mjs',
 };
+const read = path => readFileSync(path, 'utf8');
 const base64 = path => readFileSync(path).toString('base64');
-const imports = {};
+const json = value => JSON.stringify(value).replaceAll('<', '\\u003c');
+const template = read('UI/page.html');
+const site = process.argv.includes('--site');
+const languages = {};
+const embedded = [];
+const reference = JSON.parse(read('locales/en/messages.json'));
+const placeholders = text => text.match(/\{[a-z]+\}/gi)?.sort().join() ?? '';
+
+for (const entry of readdirSync('locales', { withFileTypes: true })) {
+  if (!entry.isDirectory()) continue;
+  const code = entry.name;
+  if (!/^[a-z]{2,3}$/.test(code)) throw Error('Invalid language code: ' + code);
+  const messages = 'locales/' + code + '/messages.json';
+  const guide = 'locales/' + code + '/guide.html';
+  const catalog = JSON.parse(read(messages));
+  const help = read(guide);
+  if (!help.trim()) throw Error('Empty guide: ' + code);
+  for (const [key, text] of Object.entries(reference)) {
+    const value = catalog[key];
+    if (typeof value !== 'string' || !value.trim() || placeholders(text) !== placeholders(value))
+      throw Error('Missing or invalid translation in ' + messages + ' for ' + key);
+  }
+  for (const key of Object.keys(catalog)) {
+    if (!Object.hasOwn(reference, key)) throw Error('Unknown translation in ' + messages + ' for ' + key);
+  }
+  languages[code] = { name: catalog.nativeName, label: catalog.switchLabel, messages, guide };
+  if (site) {
+    mkdirSync('_site/locales/' + code, { recursive: true });
+    writeFileSync('_site/' + messages, JSON.stringify(catalog));
+    copyFileSync(guide, '_site/' + guide);
+  } else {
+    embedded.push('<script type="application/json" id="messages-' + code + '">' + json(catalog) + '</script>',
+      '<script type="application/json" id="guide-' + code + '">' + json(help) + '</script>');
+  }
+}
+if (!languages.ru || !languages.en) throw Error('The default catalogs are required');
+
+const registry = '<script type="application/json" id="locales">' + json(languages) + '</script>';
+const webImports = {}, offlineImports = {};
+if (site) {
+  for (const dir of ['UI', 'Engine', 'modules']) mkdirSync('_site/' + dir, { recursive: true });
+  for (const path of ['UI/style.css', 'UI/logo.svg', 'Engine/kernel.wasm']) copyFileSync(path, '_site/' + path);
+}
 for (const [name, path] of Object.entries(modules)) {
-  // Data URLs have no relative base. Resolve sibling modules via the import map.
-  const source = readFileSync(path,'utf8').replace(/from '\.\/(\w+)\.mjs'/g, "from '$1'");
-  imports[name] = 'data:text/javascript;base64,' + Buffer.from(source).toString('base64');
+  // File URLs and the flat Pages output use bare module names in the import map.
+  const source = read(path).replace(/from '\.\.?\/(\w+)\.mjs'/g, "from '$1'");
+  if (site) {
+    const target = 'modules/' + name + '.js';
+    writeFileSync('_site/' + target, source);
+    webImports[name] = './' + target;
+  } else {
+    webImports[name] = './' + path;
+    offlineImports[name] = 'data:text/javascript;base64,' + Buffer.from(source).toString('base64');
+  }
 }
 
-const html = readFileSync('UI/page.html', 'utf8')
-  .replaceAll('LOGO_URL', 'data:image/svg+xml;base64,' + base64('UI/logo.svg'))
-  .replace('/* styles */', () => readFileSync('UI/style.css', 'utf8'))
-  .replace('WASM_BYTES', () => base64('Engine/kernel.wasm'))
-  .replace('MODULE_MAP', () => JSON.stringify({ imports }))
-  .replace('/* application */', () => readFileSync('UI/app.mjs', 'utf8'));
-writeFileSync('index.html', html);
-console.log('Built index.html (' + Buffer.byteLength(html) + ' bytes)');
+function page(offline) {
+  const imports = offline ? offlineImports : webImports;
+  const resources = offline ? [registry, ...embedded,
+    '<script type="application/wasm" id="wasm">' + base64('Engine/kernel.wasm') + '</script>'].join('\n') : registry;
+  return template
+    .replace('/* startup */', offline || site ? '' :
+      "if (location.protocol === 'file:') location.replace('./conum-offline.html');")
+    .replaceAll('LOGO_URL', offline ? 'data:image/svg+xml;base64,' + base64('UI/logo.svg') : 'UI/logo.svg')
+    .replace('<style>/* styles */</style>', () => offline ? '<style>' + read('UI/style.css') + '</style>' :
+      '<link rel="stylesheet" href="UI/style.css">' + (site ?
+        '\n  <link rel="preload" href="Engine/kernel.wasm" as="fetch" crossorigin>' : ''))
+    .replace('<!-- resources -->', () => resources)
+    .replace('MODULE_MAP', () => json({ imports }))
+    .replace('/* application */', () => (offline || site ? '' : "if (location.protocol !== 'file:') ") + `import('app').catch(error => {
+    document.body.textContent = 'Conum · ' + error.message;
+    document.documentElement.classList.remove('translating');
+    console.error(error);
+  });`);
+}
+function output(path, html) {
+  writeFileSync(path, html);
+  console.log('Built ' + path + ' (' + Buffer.byteLength(html) + ' bytes)');
+}
+output(site ? '_site/index.html' : 'index.html', page(false));
+if (!site) output('conum-offline.html', page(true));

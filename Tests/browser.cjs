@@ -9,7 +9,7 @@ const url = pathToFileURL(path.resolve(__dirname, '../index.html')).href;
 const errors = [];
 
 async function open(browser, fallback = false, options = {}) {
-  const page = await browser.newPage({ viewport: { width: 1366, height: 768 }, colorScheme: 'dark', ...options });
+  const page = await browser.newPage({ viewport: { width: 1366, height: 768 }, locale: 'ru-RU', colorScheme: 'dark', ...options });
   page.on('pageerror', err => errors.push(err.message));
   page.on('console', msg => {
     if (msg.type() === 'error') errors.push(msg.text().slice(0, 300));
@@ -21,6 +21,92 @@ async function open(browser, fallback = false, options = {}) {
   await page.goto(url);
   await page.waitForSelector('.row');
   return page;
+}
+
+async function checkLanguage(browser) {
+  const page = await open(browser, true, { locale: 'en-US' });
+  async function toggle(target, touch = false) {
+    const next = await target.getAttribute('html','lang') === 'en' ? 'ru' : 'en';
+    if (await target.isVisible('#language-picker')) await target.selectOption('#language-picker', next);
+    else {
+      assert.equal(await target.textContent('#language'), next.toUpperCase());
+      if (touch) await target.tap('#language');
+      else await target.click('#language');
+    }
+    await target.waitForSelector('html[lang="' + next + '"]');
+  }
+  assert.equal(await page.getAttribute('html', 'lang'), 'en');
+  assert.equal(await page.title(), 'New graph — Conum');
+  assert.equal(await page.evaluate(() => localStorage.getItem('conum.language')), null);
+  assert.equal(await page.getAttribute('.rhs input', 'aria-label'), 'Expression');
+  await page.locator('#panel-resizer').press('Home');
+  assert.ok((await page.locator('#title').boundingBox()).width > 30);
+  await page.locator('#panel-resizer').dblclick();
+  await showKeyboard(page);
+  await page.click('#toggle-trig');
+  await toggle(page);
+  assert.equal(await page.textContent('#toggle-trig'), '123 · Основная');
+  await toggle(page);
+  assert.equal(await page.textContent('#toggle-trig'), '123 · Basic');
+  await page.click('#toggle-keys');
+  await page.click('#help');
+  assert.match(await page.innerText('#guide'), /Getting started/);
+  assert.doesNotMatch(await page.innerText('#guide'), /[а-яё]/i);
+  await page.click('#close');
+  await page.click('#document');
+  await page.click('#doc-main [aria-controls="equations"]');
+  await page.click('#heat-demo');
+  await page.waitForSelector('.scheme');
+  assert.equal(await page.textContent('#title'), 'Heat equation in 3D');
+  assert.match(await page.innerText('.scheme'), /Diffusion/);
+  assert.match(await page.textContent('.scheme select'), /Crank–Nicolson/);
+  const equation = await page.inputValue('.rhs input');
+  await toggle(page);
+  assert.equal(await page.textContent('#title'), 'Теплопроводность в 3D');
+  assert.equal(await page.inputValue('.rhs input'), equation);
+  await page.click('#undo');
+  assert.equal(await page.inputValue('.rhs input'), '2sin(x)');
+  await page.click('#redo');
+  assert.equal(await page.inputValue('.rhs input'), equation);
+  await page.reload();
+  await page.waitForSelector('.row');
+  assert.equal(await page.getAttribute('html', 'lang'), 'ru');
+  await page.click('.brand');
+  await page.click('#document');
+  await page.click('#rename');
+  await page.fill('#name', 'Сетка');
+  await page.press('#name', 'Enter');
+  await page.fill('.rhs input', 'x)');
+  await toggle(page);
+  assert.equal(await page.title(), 'Сетка — Conum');
+  assert.equal(await page.innerText('.row > .error'), 'Unexpected closing parenthesis');
+  await page.fill('.rhs input', 'a = 3');
+  await toggle(page);
+  await toggle(page);
+  assert.equal(await page.getAttribute('.slider input[type=range]', 'aria-label'), 'Slider a');
+  await page.reload();
+  await page.waitForSelector('.row');
+  assert.equal(await page.title(), 'Сетка — Conum');
+  assert.equal(await page.getAttribute('html', 'lang'), 'en');
+  await page.close();
+
+  const phone = await open(browser, true, { locale: 'ru-RU', hasTouch: true, viewport: { width: 320, height: 540 } });
+  assert.equal(await phone.getAttribute('html', 'lang'), 'ru');
+  await toggle(phone, true);
+  await phone.reload();
+  await phone.waitForSelector('.row');
+  assert.equal(await phone.getAttribute('html', 'lang'), 'en');
+  const rect = await phone.locator('#export').boundingBox();
+  assert.ok(rect.x + rect.width <= 320);
+  await phone.addInitScript(() => {
+    Object.defineProperty(window, 'localStorage', { get() { throw new Error('Storage disabled'); } });
+  });
+  await phone.reload();
+  await phone.waitForSelector('.row');
+  assert.equal(await phone.getAttribute('html', 'lang'), 'ru');
+  await toggle(phone, true);
+  assert.equal(await phone.getAttribute('html', 'lang'), 'en');
+  await phone.close();
 }
 
 async function showKeyboard(page) {
@@ -42,6 +128,7 @@ async function checkExamples(browser) {
   assert.ok(panel.x >= root.x + root.width - 3);
   await page.hover('#section-demo');
   await page.click('#section-demo');
+  await page.waitForSelector('#section-controls');
   assert.ok(await page.isVisible('#section-controls'));
   await press('Control+z');
   assert.equal(await page.inputValue('.rhs input'), '2sin(x)');
@@ -108,6 +195,7 @@ async function checkStart(page) {
   await page.click('#document');
   await page.click('#doc-main [aria-controls="graphs"]');
   await page.click('#re-im-demo');
+  await page.waitForSelector('[data-mode="complex"][aria-pressed=true]');
   await showKeyboard(page);
   assert.deepEqual(await operations.allTextContents(), ['∫', 'Σ', 'd/dz', 'Γ', '!', '∞']);
   assert.equal(await realKeys.count(), 0);
@@ -153,6 +241,7 @@ async function checkEquations(page) {
   assert.ok(await page.locator('.zero-solution').isHidden());
   assert.ok(await error.isHidden());
   await page.click('[data-mode="3d"]');
+  await page.waitForSelector('[data-mode="3d"][aria-pressed=true]');
   assert.ok(await bluePixels(page) > 500);
   assert.ok(await setting('time').isHidden());
   await page.click('[data-mode="2d"]');
@@ -278,6 +367,7 @@ async function checkEquations(page) {
   await page.waitForFunction(() => document.querySelector('.conditions [name=method]')?.value === 'upwind');
   assert.equal(await setting('time').inputValue(),'0.5');
   await page.click('[data-mode="3d"]');
+  await page.waitForSelector('[data-mode="3d"][aria-pressed=true]');
   assert.ok(await setting('time').isHidden());
   assert.equal(await range('profile').inputValue(),'0.9');
   await range('profile').press('ArrowRight');
@@ -367,6 +457,7 @@ async function checkEquationPlayback(page) {
   await play('.time-slice');
   assert.ok(+(await setting('time').inputValue()) < +end);
   await page.click('[data-mode="3d"]');
+  await page.waitForSelector('[data-mode="3d"][aria-pressed=true]');
   await page.click('#section-toggle');
   assert.deepEqual(await axis.locator('option').allTextContents(),['x','t','z']);
   assert.equal(await page.getAttribute('#plot','aria-label'),'Срез поверхности по t');
@@ -394,6 +485,7 @@ async function checkEquationPlayback(page) {
   await play('#section-slider');
   await page.click('#section-close');
   await page.click('[data-mode=complex]');
+  await page.waitForSelector('[data-mode="complex"][aria-pressed=true]');
   await field.fill('f(z)=z^2');
   await page.click('#section-toggle');
   assert.equal(await axis.locator('option:checked').textContent(),'Im z');
@@ -484,6 +576,7 @@ async function checkAlgebra(page) {
   assert.equal(await row(0).locator('.pretty mtd').count(),9);
   await page.click('#toggle-keys');
   await row(0).locator('.suggestions button').click();
+  await page.waitForSelector('[data-mode="3d"][aria-pressed=true]');
   assert.equal(await page.getAttribute('[data-mode="3d"]','aria-pressed'),'true');
   await field(0).press('End');
   await field(0).press('Enter');
@@ -506,6 +599,7 @@ async function checkMatrixBuilder(page) {
   const openBuilder = async () => {
     await page.click('#toggle-linear');
     await page.click('#create-matrix');
+    await page.waitForSelector('#matrix-form');
   };
   await input.fill('B = 7');
   await input.press('Shift+ArrowLeft');
@@ -581,6 +675,7 @@ async function checkRotation3D(page) {
   await page.click('#document');
   await page.click('#doc-main [aria-controls="algebra"]');
   await page.click('#rotation-3d-demo');
+  await page.waitForSelector('[data-mode="3d"][aria-pressed=true]');
   assert.equal(await page.getAttribute('[data-mode="3d"]','aria-pressed'),'true');
   assert.equal(await rows.count(),6);
   assert.equal(await rows.locator('.pretty mtable.matrix').count(),3);
@@ -652,6 +747,7 @@ async function checkVectorProjections(page) {
   }
   await page.click('.brand');
   await page.click('[data-mode="3d"]');
+  await page.waitForSelector('[data-mode="3d"][aria-pressed=true]');
   await field(0).fill('v={3,-2,3}');
   await style(0);
   assert.deepEqual(await buttons.allTextContents(),['X','Y','Z','XY','XZ','YZ']);
@@ -1376,6 +1472,7 @@ async function checkTypesetting(page) {
 
 async function checkTransparency(page, fallback) {
   await page.click('[data-mode="3d"]');
+  await page.waitForSelector('[data-mode="3d"][aria-pressed=true]');
   await page.click('#document');
   await page.click('#new');
   await page.locator('.rhs input').first().fill('z=1');
@@ -1486,6 +1583,7 @@ async function checkAxes(page) {
   assert.equal((await graph()).camera.zoomY,b.zoomY);
   assert.equal((await graph()).settings.logX,true);
   await page.click('[data-mode="3d"]');
+  await page.waitForSelector('[data-mode="3d"][aria-pressed=true]');
   await field.fill('z=x*y');
   await page.click('#settings');
   await page.check('[data-setting=logZ]');
@@ -1504,6 +1602,7 @@ async function checkAxes(page) {
   const [a3,b3,c3] = (await page.textContent('#probe output')).slice(1,-1).split(',').map(Number);
   assert.ok(a3 > 0 && b3 > 0 && c3 > 0 && Math.abs(a3*b3-c3) < 1e-4);
   await page.click('[data-mode=complex]');
+  await page.waitForSelector('[data-mode="complex"][aria-pressed=true]');
   await page.click('[data-view=polar]');
   await page.click('#settings');
   assert.ok(await page.getByText('Ось |f(z)|',{exact:true}).isVisible());
@@ -1801,6 +1900,7 @@ async function checkComplex(page, fallback) {
   assert.equal(await page.locator('.rhs input').nth(1).inputValue(),'a = 1.1');
   assert.equal(await page.locator('.error:visible,.suggestions:visible').count(),0);
   await page.click('[data-mode="3d"]');
+  await page.waitForSelector('[data-mode="3d"][aria-pressed=true]');
   await page.setInputFiles('#file',file);
   await page.waitForFunction(()=>document.querySelector('.rhs input').value==='f(z)=5i');
   await page.reload();
@@ -1818,6 +1918,7 @@ async function checkComplex(page, fallback) {
   await page.click('#document');
   await page.click('#doc-main [aria-controls="graphs"]');
   await page.click('#re-im-demo');
+  await page.waitForSelector('[data-mode="complex"][aria-pressed=true]');
   assert.equal(await field.inputValue(),'f(z) = z^2');
   for (const {data,width,height} of [await screen(),await png()]) {
     const pixel = (dx,dy) => {
@@ -1924,6 +2025,12 @@ async function checkSums(page, fallback = false) {
 (async () => {
   const browser = await chromium.launch({ channel: 'chrome', headless: true });
   try {
+    if (!process.argv.includes('--equations') && !process.argv.includes('--examples')) {
+      await checkLanguage(browser);
+      assert.deepEqual(errors, []);
+      console.log('Language checks passed');
+      if (process.argv.includes('--language')) return;
+    }
     if (!process.argv.includes('--equations')) {
       await checkExamples(browser);
       assert.deepEqual(errors, []);

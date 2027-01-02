@@ -1,3 +1,4 @@
+import { tr } from '../i18n.mjs';
 import { icon } from 'icons';
 import { validBounds } from 'project';
 
@@ -63,9 +64,9 @@ export function createRange(slider, { configure, beforeEdit, hide, change, posit
     e.preventDefault();
     const bounds = Object.fromEntries([...new FormData(form)].map(([k,v]) => [k, Number(v)]));
     if (!validBounds(bounds) || positive && !(bounds.min/128 > 0)) {
-      error.textContent = positive && !(bounds.min/128 > 0) ? 'Время T должно быть положительным'
-        : bounds.min >= bounds.max ? 'Минимум должен быть меньше максимума'
-        : 'Задайте положительный шаг в пределах диапазона';
+      error.textContent = positive && !(bounds.min/128 > 0) ? tr('slider.positiveTime')
+        : bounds.min >= bounds.max ? tr('slider.range')
+        : tr('slider.step');
       error.hidden = false;
       return;
     }
@@ -75,7 +76,7 @@ export function createRange(slider, { configure, beforeEdit, hide, change, posit
     change(tick(bounds,n),bounds);
   };
   const cancel = form.querySelector('.hide-slider');
-  if (!hide) cancel.textContent = 'Отмена';
+  if (!hide) cancel.textContent = tr('slider.cancel');
   cancel.onclick = () => {
     edit(false);
     if (hide) hide(control.bounds);
@@ -159,7 +160,7 @@ export function setupSliders(remember, refresh) {
 
   function label(c) {
     const on = playing.has(c);
-    const title = (on ? 'Приостановить ' : 'Запустить ') + (c.input ? '' : 'анимацию · ') + c.name;
+    const title = (on ? tr('slider.pause') : tr('slider.play')) + (c.input ? '' : tr('slider.animation')) + c.name;
     if (c.play.title === title) return;
     c.play.innerHTML = icon(on ? 'pause' : 'play');
     c.play.title = title;
@@ -228,7 +229,7 @@ export function setupSliders(remember, refresh) {
       },
     });
     Object.assign(c,{ row,input,play,configure });
-    controls.set(row, c);
+    controls.set(el, c);
     bind(c,value => {
       row.slider = c.bounds;
       return setValue(c,value);
@@ -241,13 +242,13 @@ export function setupSliders(remember, refresh) {
     el.querySelector('.play').hidden = !show;
     el.querySelector('.configure').hidden = !show;
     el.querySelector('.slider').hidden = !show;
-    const existing = controls.get(row);
+    const existing = controls.get(el);
     if (!show) {
       if (existing) {
         stop(row);
         existing.slider.replaceChildren();
         existing.configure.setAttribute('aria-expanded', false);
-        controls.delete(row);
+        controls.delete(el);
       }
       return;
     }
@@ -257,7 +258,7 @@ export function setupSliders(remember, refresh) {
       c.stop();
       label(c);
     }
-    c.sync('Слайдер ' + c.name,result.value,row.slider);
+    c.sync(tr('slider.name') + c.name,result.value,row.slider);
   }
   return { sync, stop, stopAll, bind, label };
 }

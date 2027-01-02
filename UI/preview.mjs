@@ -1,13 +1,14 @@
+import { tr } from '../i18n.mjs';
 import { gaussianRule } from 'expression';
 
 const number = n => String(+n.toPrecision(5)).replaceAll('-', '−');
 const methods = {
-  midpoint: 'Средние прямоугольники',
-  trapezoid: 'Трапеции',
-  simpson: 'Параболы Симпсона',
-  hermite: 'Гаусс — Эрмит',
-  laguerre: 'Гаусс — Лагерр',
-  kronrod: 'Узлы Гаусса (●) и дополнительные узлы Кронрода (○)',
+  midpoint: 'ui.midpointRule',
+  trapezoid: 'ui.trapezoid',
+  simpson: 'preview.simpson',
+  hermite: 'ui.hermite',
+  laguerre: 'ui.laguerre',
+  kronrod: 'preview.kronrod',
 };
 
 // Keep geometry in quadrature coordinates. The plot supplies the same
@@ -137,7 +138,7 @@ export function setupPreview(host, kernel, plot) {
   let active, fields;
   function toggle(button, shown) {
     button.setAttribute('aria-pressed', shown);
-    button.textContent = shown ? 'Скрыть разбиение' : 'Показать разбиение';
+    button.textContent = shown ? tr('ui.hideGrid') : tr('ui.showGrid');
   }
   function close() {
     if (!active) return;
@@ -168,30 +169,30 @@ export function setupPreview(host, kernel, plot) {
     } catch (error) {
       if (!(error instanceof RangeError)) throw error;
       plot.setPreview();
-      caption.textContent = 'Не удалось построить разбиение для этой формулы.';
+      caption.textContent = tr('preview.error');
       return;
     }
     if (!data) {
       plot.setPreview();
-      caption.textContent = 'Нет разбиения. Проверьте точку, пределы и сходимость интеграла.';
+      caption.textContent = tr('preview.unavailable');
       return;
     }
     const { count,first,last,direction,origin,shifted } = data;
     const graph = diagram(data,method);
     graph.mapped = !!direction || (complex && !gaussianRule(method));
     plot.setPreview(graph);
-    const notes = [methods[method]];
+    const notes = [tr(methods[method])];
     if (last-first < count) {
       range.hidden = false;
       range.step = method === 'simpson' ? 2 : 1;
       range.max = count-(last-first);
       range.value = first;
-      notes.push('Участок '+(first+1)+'–'+last+' из '+count);
-    } else notes.push((graph.gaussian ? 'Узлов ' : 'Интервалов ')+count);
-    if (graph.gaussian) notes.push('Коэффициент при наведении на узел');
-    if (direction) notes.push('После замены '+number(origin)+(direction > 0 ? ' + ' : ' − ')+'((1−u)/u)² с весом');
-    else if (complex && !graph.gaussian) notes.push('Параметр u вдоль отрезка, с учётом его направления и длины');
-    if (shifted) notes.push('После двукратного интегрирования по частям');
+      notes.push(tr('preview.range')+(first+1)+'–'+last+tr('hint.of')+count);
+    } else notes.push((graph.gaussian ? tr('preview.nodes') : tr('preview.intervals'))+count);
+    if (graph.gaussian) notes.push(tr('preview.weight'));
+    if (direction) notes.push(tr('preview.substitution')+number(origin)+(direction > 0 ? ' + ' : ' − ')+tr('preview.weighted'));
+    else if (complex && !graph.gaussian) notes.push(tr('preview.direction'));
+    if (shifted) notes.push(tr('preview.byParts'));
     caption.textContent = notes.join(' · ');
   }
   host.oninput = draw;
@@ -224,8 +225,8 @@ export function setupPreview(host, kernel, plot) {
         labels.forEach((label,i) => select.add(new Option(label,i)));
         slice.append(select);
       }
-      if (complex) choice('imaginary','Компонента интеграла',['Re','Im']);
-      if (whole) choice('second','Луч',['−∞ … 0','0 … +∞']);
+      if (complex) choice('imaginary',tr('preview.component'),['Re','Im']);
+      if (whole) choice('second',tr('preview.ray'),['−∞ … 0','0 … +∞']);
     }
     draw();
   }

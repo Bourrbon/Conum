@@ -1,11 +1,12 @@
+import { tr } from 'i18n';
+import { initialLanguage, setupLanguage, loadGuide } from 'language';
 import { solveRows } from 'expression';
 import { createKernel } from 'wasm';
 import { formatComplex } from 'grid';
 import { icon, hydrateIcons } from 'icons';
-import { createPlot, initialCamera, sectionNames } from 'plot';
+import { createPlot, initialCamera, sectionNames, prepareSpace } from 'plot';
 import { projectionTargets } from 'arrows';
 import { setupKeyboard } from 'keyboard';
-import { openMatrix } from 'matrix';
 import { setupDocumentMenu } from 'documentMenu';
 import { setupPanel } from 'panel';
 import { setupReorder } from 'reorder';
@@ -16,6 +17,14 @@ import { setupArgumentHint } from 'editor';
 import { palette, weights, lineTypes, limit, storageKey, makeRow, project, parseProject } from 'project';
 
 const $ = selector => document.querySelector(selector);
+async function loadKernel() {
+  const inline = $('#wasm');
+  if (inline) return createKernel(Uint8Array.from(atob(inline.textContent), c => c.charCodeAt(0)));
+  const response = await fetch('Engine/kernel.wasm');
+  if (!response.ok) throw Error(response.statusText);
+  return createKernel(await response.arrayBuffer());
+}
+const [kernel] = await Promise.all([loadKernel(), initialLanguage()]);
 const rows = $('#rows');
 const modal = $('#modal');
 const undo = [], redo = [];
@@ -37,10 +46,8 @@ function toast(text, duration = 3100) {
 
 hydrateIcons(document);
 hydrateIcons($('#row').content);
-setupPanel();
+const describePanelWidth = setupPanel();
 setupArgumentHint();
-const bytes = Uint8Array.from(atob($('#wasm').textContent), c => c.charCodeAt(0));
-const kernel = await createKernel(bytes);
 const darkTheme = $('#dark-theme');
 darkTheme.checked = document.documentElement.dataset.theme === 'dark';
 // Keep the original palette in saved projects and history.
@@ -102,7 +109,7 @@ function save() {
   clearTimeout(saveTimer);
   try { localStorage.setItem(storageKey, snapshot()); }
   catch {
-    if (!storageWarning) toast('Сохранение в браузере недоступно. Экспортируйте проект в JSON.');
+    if (!storageWarning) toast(tr('app.storageError'));
     storageWarning = true;
   }
 }
@@ -111,9 +118,14 @@ function saveSoon() {
   saveTimer = setTimeout(save, 180);
 }
 window.addEventListener('pagehide', save);
-function snapshot() {
-  return JSON.stringify({ ...state, settings: plot.settings, camera: plot.camera, orbit: plot.orbit,
-    reOrbit: plot.reOrbit });
+function snapshot(exportFile = false) {
+  const graph = { ...state, settings: plot.settings, camera: plot.camera, orbit: plot.orbit,
+    reOrbit: plot.reOrbit };
+  if (exportFile && graph.autoTitle) {
+    graph.titleKey = state.title;
+    graph.title = graphTitle();
+  }
+  return JSON.stringify(graph);
 }
 function buttons() {
   $('#undo').disabled = !undo.length;
@@ -121,7 +133,7 @@ function buttons() {
   $('#count').textContent = state.rows.length;
   for (const handle of rows.querySelectorAll('.grip')) handle.disabled = state.rows.length < 2;
   $('#add').disabled = state.rows.length >= limit;
-  $('#add').title = state.rows.length >= limit ? 'До ' + limit + ' строк' : '';
+  $('#add').title = state.rows.length >= limit ? tr('app.upTo') + limit + tr('app.rows') : '';
 }
 function remember(edit) {
   const now = performance.now();
@@ -147,7 +159,7 @@ $('#redo').onclick = () => historyStep(redo, undo);
 
 function closeMenu() {
   if (!menu) return;
-  if (menu.el.id === 'doc-menu') resetDocumentMenu();
+  if (menu.el.id === 'doc-menu') documentMenu.reset();
   menu.el.hidden = true;
   menu.trigger.setAttribute('aria-expanded', false);
   menu = null;
@@ -181,13 +193,14 @@ $('.scroll').addEventListener('scroll', e => {
   // A scroll that revealed the trigger may be delivered after the menu opened.
   if (menu && menu.scrollTop !== e.currentTarget.scrollTop) closeMenu();
 });
-const resetDocumentMenu = setupDocumentMenu(showMenu, closeMenu, next => {
+const documentMenu = setupDocumentMenu(showMenu, closeMenu, async next => {
+  if (next.mode !== '2d' && !await ensureSpace()) return;
   remember();
   keyboard.hide();
   load(next);
   $('.scroll').scrollTop = 0;
   $('#document').focus({ preventScroll: true });
-});
+}, toast);
 $('#settings').onclick = e => showMenu(e.currentTarget, $('#plot-settings'), 'left');
 
 function dialog(title, id) {
@@ -203,25 +216,30 @@ modal.onclick = e => {
     modal.close();
 };
 $('#help').onclick = () => {
-  $('#runtime').textContent = 'Вычисления · WebAssembly      Отрисовка · ' + plot.backend;
-  dialog('Как построить график', 'guide');
+  loadGuide();
+  $('#runtime').textContent = tr('app.runtime') + plot.backend;
+  dialog(tr('app.guide'), 'guide');
 };
 $('#rename').onclick = () => {
-  $('#name').value = state.title;
-  dialog('Название графика', 'rename-form');
+  $('#name').value = graphTitle();
+  dialog(tr('ui.graphTitle'), 'rename-form');
   $('#name').select();
 };
+function graphTitle() {
+  return state.autoTitle ? tr(state.title) : state.title;
+}
 function setTitle() {
-  $('#title').textContent = state.title;
-  document.title = state.title + ' — Conum';
+  $('#title').textContent = graphTitle();
+  document.title = graphTitle() + ' — Conum';
 }
 $('#rename-form').onsubmit = e => {
   e.preventDefault();
   const title = $('#name').value.trim();
   if (!title) return;
-  if (state.title !== title) {
+  if (graphTitle() !== title) {
     remember();
     state.title = title;
+    state.autoTitle = false;
     setTitle();
     saveSoon();
   }
@@ -245,21 +263,22 @@ $('#file').onchange = async e => {
   try {
     if (file.size > 200000) throw Error();
     const next = parseProject(await file.text());
+    if (next.mode !== '2d' && !await ensureSpace()) return;
     remember();
     load(next);
-  } catch { toast('Не удалось открыть файл. Выберите проект Conum в формате JSON.'); }
+  } catch { toast(tr('app.openError')); }
 };
 function download(blob, extension) {
-  if (!blob) { toast('Не удалось создать файл'); return; }
+  if (!blob) { toast(tr('app.createError')); return; }
   const link = document.createElement('a');
   link.href = URL.createObjectURL(blob);
-  link.download = state.title.replace(/[\\/:*?"<>|]/g, '_') + '.' + extension;
+  link.download = graphTitle().replace(/[\\/:*?"<>|]/g, '_') + '.' + extension;
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 5000);
 }
-$('#export').onclick = () => dialog('Открыть и экспортировать', 'downloads');
+$('#export').onclick = () => dialog(tr('ui.export'), 'downloads');
 $('#json').onclick = () => {
-  download(new Blob([snapshot()], { type: 'application/json' }), 'json');
+  download(new Blob([snapshot(true)], { type: 'application/json' }), 'json');
   modal.close();
 };
 $('#png').onclick = () => { plot.exportPNG(blob => download(blob, 'png')); modal.close(); };
@@ -271,10 +290,10 @@ function showStyle(row, el) {
   const complex = surface && state.mode === 'complex';
   const result = programs.get(row);
   const field = result.kind === 'matrix';
-  popup.querySelector('h2').textContent = result.drawable ? (field ? 'Векторное поле' : 'Вектор') :
-    surface ? 'Цвет поверхности' : 'Цвет линии';
+  popup.querySelector('h2').textContent = result.drawable ? (field ? tr('app.vectorField') : tr('ui.vector')) :
+    surface ? tr('app.surfaceColor') : tr('ui.lineColor');
   $('#arrow-style').hidden = !result.drawable;
-  $('#arrow-style span').textContent = field ? 'Показывать поле' : 'Показывать стрелку';
+  $('#arrow-style span').textContent = field ? tr('app.showField') : tr('ui.showArrow');
   const visible = $('#arrow-visible');
   const targets = result.drawable && !field ? projectionTargets(result.size) : [];
   const axes = $('#projection-axes'), planes = $('#projection-planes'), all = $('#all-projections');
@@ -286,7 +305,7 @@ function showStyle(row, el) {
     const button = document.createElement('button');
     button.textContent = target.toUpperCase();
     button.dataset.projection = target;
-    button.title = (target.length === 1 ? 'Проекция на ось ' : 'Проекция на плоскость ') + button.textContent;
+    button.title = (target.length === 1 ? tr('app.projectAxis') : tr('app.projectPlane')) + button.textContent;
     button.onclick = () => {
       const selected = row.projections ?? [];
       change('projections', selected.includes(target) ? selected.filter(t => t !== target) : [...selected,target]);
@@ -307,7 +326,7 @@ function showStyle(row, el) {
     refresh();
   };
   $('#phase-style').hidden = !complex;
-  $('#phase-style span').textContent = realImagView() ? 'Цвет по мнимой части' : 'Цвет по аргументу';
+  $('#phase-style span').textContent = realImagView() ? tr('app.colorImaginary') : tr('ui.colorPhase');
   const key = colorSetting();
   const phase = $('#phase');
   phase.onchange = () => {
@@ -345,7 +364,7 @@ function showStyle(row, el) {
   types.replaceChildren();
   const choices = [];
   function sync() {
-    all.textContent = allSelected() ? 'Снять все' : 'Все';
+    all.textContent = allSelected() ? tr('app.clearAll') : tr('ui.all');
     all.disabled = !row.visible;
     for (const button of projectionButtons) {
       button.disabled = !row.visible;
@@ -381,20 +400,20 @@ function showStyle(row, el) {
     return button;
   }
   palette.forEach((color, i) => {
-    const name = ['Синий','Красный','Зелёный','Фиолетовый','Оранжевый','Графитовый'][i];
+    const name = tr(['app.blue','app.red','app.green','app.purple','app.orange','app.graphite'][i]);
     const button = choice('color', color, name);
     button.style.backgroundColor = curveColor(color);
     colors.append(button);
   });
   lineTypes.forEach((type, i) => {
-    const button = choice('lineType', type, ['Сплошная', 'Штриховая', 'Точечная'][i]);
+    const button = choice('lineType', type, tr(['app.solid', 'app.dashed', 'app.dotted'][i]));
     const dash = ['none', '8 6', '0 7'][i];
     button.innerHTML = '<svg aria-hidden="true" width="46" height="12"><path d="M2 6H44" ' +
       'stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-dasharray="' + dash + '"/></svg>';
     types.append(button);
   });
   weights.forEach((width, i) => {
-    const button = choice('width', width, ['Тонкая','Обычная','Толстая'][i]);
+    const button = choice('width', width, tr(['app.thin','app.regular','app.thick'][i]));
     const line = document.createElement('span');
     line.style.height = width + 'px';
     button.append(line);
@@ -425,16 +444,16 @@ function suggestions(row, el, result) {
     host.append(button);
   }
   if (switchMode) {
-    action('Перейти в ' + result.arrayMode.toUpperCase(), () => $('[data-mode="'+result.arrayMode+'"]').click());
+    action(tr('app.switchMode') + result.arrayMode.toUpperCase(), () => $('[data-mode="'+result.arrayMode+'"]').click());
     return;
   }
   if (logarithmic) {
-    host.textContent = 'Для стрелок отключите логарифмические шкалы.';
+    host.textContent = tr('app.linearAxes');
     return;
   }
   if (result.zeroBound) {
     const name = result.zeroBound;
-    action('Взять ' + name + ' = 0', () => {
+    action(tr('app.set') + name + ' = 0', () => {
       const i = state.rows.findIndex(item => programs.get(item)?.name === name);
       if (i < 0) return;
       const target = state.rows[i];
@@ -447,13 +466,13 @@ function suggestions(row, el, result) {
     return;
   }
   if (hiddenSlider) {
-    action('+ Слайдер', () => { remember(); delete row.slider.hidden; refresh(); });
+    action(tr('app.restoreSlider'), () => { remember(); delete row.slider.hidden; refresh(); });
     return;
   }
-  host.append(names.length > 1 ? 'Добавить слайдеры' : 'Добавить слайдер');
+  host.append(names.length > 1 ? tr('app.addSliders') : tr('app.addSlider'));
   const add = params => insertRows(state.rows.indexOf(row) + 1, params.map(name => name + ' = 1'), false);
   for (const name of names) action(name, () => add([name]));
-  if (names.length > 1) action('Все', () => add(names));
+  if (names.length > 1) action(tr('ui.all'), () => add(names));
 }
 
 function numericLiteral(node) {
@@ -469,7 +488,7 @@ function update(row, el, result) {
   programs.set(row, result);
   const input = el.querySelector('.rhs input');
   input.placeholder = state.mode === 'complex' ? 'f(z) = z^2 + 1' :
-    state.mode === '3d' ? 'z = sin(x)cos(y)' : 'Введите выражение';
+    state.mode === '3d' ? 'z = sin(x)cos(y)' : tr('ui.placeholder');
   const color = el.querySelector('.color');
   if (result.data && [2,3].includes(result.size) && (result.kind === 'vector' || result.data[0].length === result.size))
     result.arrayMode = result.size + 'd';
@@ -481,12 +500,12 @@ function update(row, el, result) {
   el.classList.toggle('muted', plotRow && !row.visible);
   const style = el.querySelector('.style');
   color.hidden = style.hidden = !plotRow;
-  style.title = result.drawable && result.kind === 'vector' ? 'Цвет, толщина и проекции вектора' :
-    result.drawable ? 'Видимость, цвет и толщина стрелок' :
-    state.mode !== '2d' && !state.section && result.code ? 'Цвет, прозрачность и сетка поверхности' : 'Цвет, тип и толщина линии';
+  style.title = result.drawable && result.kind === 'vector' ? tr('app.vectorStyle') :
+    result.drawable ? tr('app.arrowStyle') :
+    state.mode !== '2d' && !state.section && result.code ? tr('app.surfaceStyle') : tr('ui.lineStyle');
   colorIndicator(el, state.mode === 'complex' && !state.section && !!result.code && row[colorSetting()] !== false);
   color.setAttribute('aria-pressed', row.visible);
-  color.title = row.visible ? 'Скрыть график' : 'Показать график';
+  color.title = row.visible ? tr('ui.hide') : tr('app.show');
   color.setAttribute('aria-label', color.title);
   el.querySelector('.number').hidden = plotRow || (result.literal && !row.slider?.hidden);
   const display = el.querySelector('.pretty');
@@ -620,8 +639,8 @@ function mount(row, index) {
   return input;
 }
 function fits(sources, replaced = 0) {
-  if (state.rows.length + sources.length - replaced > limit) { toast('В проекте может быть до ' + limit + ' строк'); return false; }
-  if (sources.some(s => s.length > 512)) { toast('В одной строке может быть до 512 символов'); return false; }
+  if (state.rows.length + sources.length - replaced > limit) { toast(tr('app.rowLimit') + limit + tr('app.rows')); return false; }
+  if (sources.some(s => s.length > 512)) { toast(tr('app.lengthLimit')); return false; }
   return true;
 }
 function insertRows(index, sources, focus = true, record = true) {
@@ -677,7 +696,7 @@ function syncFixedSlider() {
   const { axis,fixed } = state.section;
   if (!sectionLimits) sectionExtent = Math.max(sectionExtent,Math.abs(fixed));
   const { min,max } = sectionLimits ?? { min:-sectionExtent,max:sectionExtent };
-  sectionSlider.sync('Срез по '+sectionAxis.options[axis].textContent,fixed,min,max);
+  sectionSlider.sync(tr('app.sliceBy')+sectionAxis.options[axis].textContent,fixed,min,max);
 }
 function setFixed(value,typing = false) {
   state.section.fixed = value;
@@ -753,7 +772,12 @@ for (const button of document.querySelectorAll('#complex-views button')) button.
   modeControls();
   refresh();
 };
-for (const button of document.querySelectorAll('[data-mode]')) button.onclick = () => {
+async function ensureSpace() {
+  try { await prepareSpace(); return true; }
+  catch { toast(tr('app.moduleError')); return false; }
+}
+for (const button of document.querySelectorAll('[data-mode]')) button.onclick = async () => {
+  if (button.dataset.mode !== '2d' && !await ensureSpace()) return;
   calculus.preview.close();
   if (button.dataset.mode === state.mode && !state.section) return;
   remember();
@@ -763,13 +787,19 @@ for (const button of document.querySelectorAll('[data-mode]')) button.onclick = 
   modeControls();
   refresh();
 };
-function load(next) {
+function resetEditor() {
   calculus.preview.close();
   cancelReorder();
   closeMenu();
   sliders.stopAll();
+}
+function load(next) {
+  resetEditor();
   state = next;
   plot.restore(state);
+  mountRows();
+}
+function mountRows() {
   modeControls();
   setTitle();
   rows.replaceChildren();
@@ -778,13 +808,17 @@ function load(next) {
   refresh();
 }
 $('#add').onclick = addRow;
-function addOperation(id) {
+async function addOperation(id) {
   const approx = id === 'add-approx';
   const integral = id === 'add-integral', sum = id === 'add-sum', higher = id === 'add-higher';
   const active = lastInput?.isConnected ? lastInput : null;
   if (id === 'create-matrix') {
     const input = active ?? [...rows.querySelectorAll('.rhs input')].find(field => !field.value);
     if (!input && !fits([''])) return;
+    let openMatrix;
+    try { ({ openMatrix } = await import('matrix')); }
+    catch { toast(tr('app.moduleError')); return; }
+    if (input && !input.isConnected) return;
     openMatrix(dialog, input, state.mode === '3d', (text, start, end) => {
       modal.close();
       if (!input) return insertRows(state.rows.length, [text]);
@@ -844,5 +878,21 @@ document.addEventListener('keydown', e => {
     }
   } else if (e.key === '?' && e.target.tagName !== 'INPUT') $('#help').click();
 });
+if (state.mode !== '2d') await prepareSpace();
+// Bind only the application chrome and templates, before mounting any user content.
+setupLanguage(() => {
+  const scroll = $('.scroll');
+  const top = scroll.scrollTop;
+  $('#toast').hidden = true;
+  resetEditor();
+  documentMenu.translate();
+  describePanelWidth();
+  // Sample caches keyed by compiled programs can contain localized errors.
+  for (const row of state.rows) programs.delete(row);
+  plot.setMode(state.mode, state.realImag, state.section);
+  mountRows();
+  scroll.scrollTop = top;
+}, toast);
+describePanelWidth();
 load(state);
-if (storageWarning) toast('Не удалось прочитать сохранённый график. Для сохранения доступен экспорт JSON.');
+if (storageWarning) toast(tr('app.restoreError'));

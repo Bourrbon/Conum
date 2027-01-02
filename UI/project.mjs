@@ -1,5 +1,5 @@
-import { initialCamera, defaultSettings } from 'plot';
-import { initialOrbit } from 'space';
+import { tr } from '../i18n.mjs';
+import { initialCamera, defaultSettings, initialOrbit } from 'plot';
 import { approximationSettings, compile } from 'expression';
 import { projectionTargets } from 'arrows';
 
@@ -16,7 +16,7 @@ export function makeRow(index, source = '') {
 export function project(demo = false) {
   const sources = demo ? ['2sin(x)', '0.25x^2 - 2', '-0.5x + 1'] : [''];
   return {
-    version: 2, title: 'Новый график',
+    version: 2, title: 'ui.newGraph', autoTitle: true,
     rows: sources.map((source, i) => makeRow(i, source)),
     settings: defaultSettings(), camera: initialCamera(), mode: '2d', realImag: true, orbit: initialOrbit(),
   };
@@ -41,11 +41,15 @@ function migrate(source) {
 
 export function parseProject(text) {
   const value = JSON.parse(text);
-  function check(test) { if (!test) throw Error('Некорректный файл проекта'); }
+  function check(test) { if (!test) throw Error(tr('project.invalid')); }
   check([1, 2].includes(value?.version) && Array.isArray(value.rows) && value.rows.length <= limit);
   check(typeof value.title === 'string' && value.title.trim() && value.title.length <= 60);
   const state = project();
   state.title = value.title.trim();
+  if (value.autoTitle && typeof value.titleKey === 'string' &&
+      /^(ui\.(newGraph|sliceSurface)|example\.\w{1,40})$/.test(value.titleKey)) state.title = value.titleKey;
+  if (value.autoTitle !== false && state.title === 'Новый график') state.title = 'ui.newGraph';
+  state.autoTitle = value.autoTitle === true || (value.autoTitle === undefined && state.title === 'ui.newGraph');
   state.rows = value.rows.map(({ source, visible, color, width, lineType = 'solid', transparency = 0,
     phase = true, imaginaryColor = true, slider, integrals, approximations, projections, ode, pde }) => {
     check(typeof source === 'string' && source.length <= 512 && typeof visible === 'boolean');

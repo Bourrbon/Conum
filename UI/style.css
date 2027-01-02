@@ -93,9 +93,11 @@ main {
   display: grid; flex: 1; min-height: 0;
   grid-template: "toolbar plot" 44px "panel plot" minmax(0, 1fr) / var(--panel) minmax(0, 1fr);
 }
+.translating body { visibility: hidden; }
 #topbar {
-  grid-area: toolbar; padding: 0 12px; background: var(--surface); z-index: 3;
-  display: flex; align-items: center; gap: 4px;
+  container-type: inline-size;
+  grid-area: toolbar; padding: 0 7px; background: var(--surface); z-index: 3;
+  display: flex; align-items: center; gap: 2px;
   border-bottom: 1px solid var(--line); border-right: 1px solid var(--border);
 }
 .brand:hover { box-shadow: 0 0 0 3px var(--pale-hover); }
@@ -105,6 +107,19 @@ main {
 #topbar .tool, #export { width: 31px; height: 31px; padding: 0; }
 #topbar .icon:not(.chevron-down) { width: 18px; height: 18px; }
 #export { margin-left: 3px; }
+#language { font-size: 12px; font-weight: 650; letter-spacing: .03em; }
+.language-switch { display: flex; position: relative; }
+#language-picker { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.language-switch:has(select:focus-visible) { outline: 2px solid #6f90ff; border-radius: 8px; }
+.language-switch:hover #language { background: var(--hover); }
+@container (max-width: 330px) {
+  #topbar #document { padding-inline: 2px; gap: 2px; font-size: 13px; }
+  #topbar .tool, #topbar #export { width: 28px; }
+}
+@media (max-width: 380px) {
+  main #topbar { gap: 1px; padding-inline: 5px; }
+  main #topbar .tool, main #export { width: 30px; }
+}
 
 #panel {
   container-type: inline-size;

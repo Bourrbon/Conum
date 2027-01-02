@@ -1,9 +1,8 @@
+import { tr } from '../i18n.mjs';
 import { gridStep, formatNumber, axisPosition, axisTicks, axisOpacity } from 'grid';
 import { limitCenter } from 'scale';
 import { projection, surfaceRenderer, rasterize, pickSurface, phaseStops, phaseColor,
   imaginaryStops, imaginaryColor } from 'surfaces';
-
-export const initialOrbit = () => ({ yaw: .65, pitch: .78, zoom: 1, focus: [0,0,0] });
 
 // Keep the picked point at the same place in the newly sampled cube.
 // In empty space use the plane through the center facing the camera.
@@ -272,7 +271,7 @@ export function createSpace(kernel, host, redraw) {
           extent = Math.max(extent, vertices[i]**2 + vertices[i+1]**2 + z**2);
         }
         data.mesh.top = Math.sqrt(Math.min(3,extent));
-        if (curve.complex && !data.mesh.vertices.length) data.error = 'Нет доступных значений в этой области.';
+        if (curve.complex && !data.mesh.vertices.length) data.error = tr('space.noValues');
       }
       catch (err) {
         if (!(err instanceof RangeError)) throw err;

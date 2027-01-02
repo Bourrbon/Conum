@@ -1,3 +1,4 @@
+import { tr } from '../i18n.mjs';
 import { matrixEntry, checkExpressionSize, tokenLimit } from 'expression';
 
 export function openMatrix(dialog, input, spatial, insert) {
@@ -23,7 +24,7 @@ export function openMatrix(dialog, input, spatial, insert) {
     field.placeholder = '0';
     field.spellcheck = false;
     field.autocapitalize = 'off';
-    field.setAttribute('aria-label', 'Строка ' + (i+1) + ', столбец ' + (j+1));
+    field.setAttribute('aria-label', tr('matrix.row') + (i+1) + tr('matrix.column') + (j+1));
     field.onkeydown = e => {
       if (e.isComposing || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
       let next;
@@ -73,14 +74,14 @@ export function openMatrix(dialog, input, spatial, insert) {
     try {
       checkExpressionSize(before + text + after);
     } catch (err) {
-      error.textContent = err.message + '. Сократите запись или уменьшите размер матрицы.';
+      error.textContent = err.message + tr('matrix.sizeHint');
       return;
     }
     insert(text, start, end);
   };
   resize(3, 5);
   const name = before.match(/^\s*([a-z])\s*=\s*$/i)?.[1] ?? 'A';
-  dialog('Матрица ' + name, form.id);
+  dialog(tr('matrix.title') + name, form.id);
   document.querySelector('#modal-heading').append(size);
   grid.parentElement.scrollTo(0, 0);
   cells[0][0].focus();

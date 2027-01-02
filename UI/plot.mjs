@@ -1,10 +1,16 @@
+import { tr } from '../i18n.mjs';
 import { drawDiagram, drawNode } from 'preview';
 import { drawArrows } from 'arrows';
 import { grid, labels, formatNumber, formatComplex, formatAxis, axisValue, axisPosition } from 'grid';
 import { createRenderer, exportCurves, strokeSegments } from 'renderer';
 import { icon } from 'icons';
 import { planeScale, limitCenter } from 'scale';
-import { initialOrbit, createSpace, nearestAxis, anchorZoom } from 'space';
+
+export const initialOrbit = () => ({ yaw: .65, pitch: .78, zoom: 1, focus: [0,0,0] });
+let spaceModule;
+export async function prepareSpace() {
+  spaceModule ??= await import('space');
+}
 
 const clamp = (n, low, high) => Math.min(high, Math.max(low, n));
 export const initialCamera = () => ({ x: 0, y: 0, zoom: 1 });
@@ -86,7 +92,7 @@ export function createPlot(kernel, readCurves, save) {
     let segments, error;
     try {
       segments = kernel.sample(curve.code, v, curve.surfaceImplicit ?? curve.implicit);
-      if (section && !segments.length) error = 'В видимой области нет линии среза.';
+      if (section && !segments.length) error = tr('plot.noSlice');
     } catch (err) {
       if (!curve.report || !(err instanceof RangeError)) throw err;
       error = err.message;
@@ -221,7 +227,7 @@ export function createPlot(kernel, readCurves, save) {
     if (spatial) {
       cam.zoomZ = next[2];
       const after = space.scene(before, cam);
-      if (point) anchorZoom(cam, scene, after, point, space.hit(point)?.position);
+      if (point) spaceModule.anchorZoom(cam, scene, after, point, space.hit(point)?.position);
       redraw();
       save();
       return;
@@ -364,7 +370,7 @@ export function createPlot(kernel, readCurves, save) {
     const format = n => formatAxis(n, digits, logs.some(Boolean) && n !== 0);
     if (match.value) {
       const { re, im, modulus, angle } = match.value;
-      const arg = Number.isFinite(angle) ? formatNumber(angle, 4) + ' рад' : 'не определён';
+      const arg = Number.isFinite(angle) ? formatNumber(angle, 4) + tr('plot.radians') : tr('plot.undefined');
       output.textContent = v.realImag ? 'z = ' + formatComplex(coords[0], coords[1], format) +
         '\nRe f(z) = ' + format(re) + '\nIm f(z) = ' + format(im) :
         'z = ' + formatComplex(coords[0], coords[1], format) +
@@ -372,7 +378,7 @@ export function createPlot(kernel, readCurves, save) {
         (Number.isFinite(angle) ? '= ' : '') + arg;
     } else output.textContent = '(' + coords.map((n,i) => formatAxis(n,digits,logs[i])).join(', ') + ')';
     if (match.point?.weight !== undefined)
-      output.textContent += '\nКоэффициент при f(x) ≈ ' + formatNumber(match.point.weight,8);
+      output.textContent += tr('plot.weight') + formatNumber(match.point.weight,8);
     probe.hidden = false;
     probe.style.setProperty('--curve', match.color);
     probe.style.left = match.px + 'px';
@@ -389,7 +395,7 @@ export function createPlot(kernel, readCurves, save) {
   let hover, drag;
   function axisAt(p, delta) {
     const v = view();
-    if (spatial) return nearestAxis(space.scene(v, activeOrbit), p);
+    if (spatial) return spaceModule.nearestAxis(space.scene(v, activeOrbit), p);
     const anchor = { x: v.ox >= 0 && v.ox <= v.width ? v.ox : v.width/2,
       y: v.oy >= 0 && v.oy <= v.height ? v.oy : v.height/2 };
     const x = p.x-anchor.x, y = p.y-anchor.y;
@@ -410,7 +416,7 @@ export function createPlot(kernel, readCurves, save) {
     const { dx, dy, name } = target;
     plot.style.cursor = Math.abs(dx)<.38 ? 'ns-resize' : Math.abs(dy)<.38 ? 'ew-resize' :
       dx*dy > 0 ? 'nwse-resize' : 'nesw-resize';
-    hint.textContent = 'Масштаб · ' + name;
+    hint.textContent = tr('plot.scale') + name;
     hint.style.left = clamp(p.x+15, 5, plot.clientWidth-hint.offsetWidth-5)+'px';
     hint.style.top = clamp(p.y-40, 5, plot.clientHeight-hint.offsetHeight-5)+'px';
   }
@@ -538,7 +544,7 @@ export function createPlot(kernel, readCurves, save) {
   function setExpanded(on) {
     document.body.classList.toggle('expanded', on);
     fullscreen.innerHTML = icon(on ? 'shrink' : 'expand');
-    fullscreen.title = on ? 'Выйти из полноэкранного режима (Esc)' : 'На весь экран';
+    fullscreen.title = on ? tr('plot.exit') : tr('ui.fullscreen');
     fullscreen.setAttribute('aria-label', fullscreen.title);
   }
   fullscreen.onclick = () => {
@@ -601,22 +607,22 @@ export function createPlot(kernel, readCurves, save) {
     activeOrbit = complex && realImag ? reOrbit : orbit;
     spatial = !preview && !section && (mode === '3d' || complex);
     document.querySelector('#axis-settings').hidden = !!preview;
-    if (spatial) space ??= createSpace(kernel, surfaceHost, redraw);
+    if (spatial) space ??= spaceModule.createSpace(kernel, surfaceHost, redraw);
     clearAxis();
     const names = section ? sectionNames(section,secondAxis) :
       complex ? ['Re z', 'Im z', realImag ? 'Re f(z)' : '|f(z)|'] : ['X', secondAxis === 't' ? 't' : 'Y', 'Z'];
     document.querySelectorAll('#axis-settings label').forEach((label,i) => {
       label.hidden = section ? i === section.axis : i === 2 && !spatial;
-      label.querySelector('span').textContent = 'Ось ' + names[i];
+      label.querySelector('span').textContent = tr('plot.axis') + names[i];
     });
     surfaceHost.hidden = !spatial;
     document.querySelector('#fixed-axes').hidden = !spatial;
     document.querySelector('#curves').hidden = spatial;
     labelCanvas.hidden = spatial;
-    plot.setAttribute('aria-label', preview ? 'График подынтегральной функции и узлы квадратуры' : section ? 'Срез поверхности по ' + names[section.axis] : complex && realImag ?
-      'Комплексный график Re–Im. Высота — Re f(z), цвет — Im f(z). Перетаскивайте для поворота.' : complex ?
-      'Комплексный график в 3D. Оси Re z и Im z, высота равна модулю функции. Перетаскивайте для поворота.' : spatial ?
-      'Трёхмерный график. Перетаскивание и стрелки вращают график, плюс и минус меняют масштаб.' : planeLabel);
+    plot.setAttribute('aria-label', preview ? tr('plot.integrand') : section ? tr('plot.slice') + names[section.axis] : complex && realImag ?
+      tr('plot.cartesian') : complex ?
+      tr('plot.complex') : spatial ?
+      tr('plot.surface') : tr(planeLabel));
     for (const button of plot.querySelectorAll('[data-mode]'))
       button.setAttribute('aria-pressed', button.dataset.mode === mode);
     gridKey = '';

@@ -23,11 +23,8 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24
-      - name: Build standalone page
-        run: |
-          node build.mjs
-          mkdir _site
-          cp index.html _site/
+      - name: Build web assets
+        run: node build.mjs --site
       - uses: actions/upload-pages-artifact@v4
         with:
           path: _site

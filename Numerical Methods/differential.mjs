@@ -1,3 +1,4 @@
+import { tr } from '../i18n.mjs';
 import { linearOperation } from './linear.mjs';
 
 // A Leibniz derivative is one operand, including in 2.5df/dx. Recognise
@@ -11,21 +12,21 @@ export function equationInfo(text, names) {
   if (!text.includes('=')) return;
   let symbol, timeAxis, order = 0, space = 0;
   function unknown(name) {
-    if (symbol && name !== symbol) throw Error('В строке можно задать одну неизвестную функцию');
-    if (['x','e'].includes(name)) throw Error('Для неизвестной функции используйте y, f или u');
+    if (symbol && name !== symbol) throw Error(tr('diff.oneUnknown'));
+    if (['x','e'].includes(name)) throw Error(tr('diff.unknownName'));
     symbol = name;
   }
   function derivative(name,axis,n) {
     unknown(name);
     if (axis === 'x') space = Math.max(space,n);
     else {
-      if (timeAxis && timeAxis !== axis) throw Error('Выберите одну переменную времени — y или t');
+      if (timeAxis && timeAxis !== axis) throw Error(tr('diff.timeAxis'));
       timeAxis = axis;
       order = Math.max(order,n);
     }
   }
   for (const [,top,name,,axis,bottom] of text.matchAll(new RegExp(leibniz,'g'))) {
-    if ((top ?? '1') !== (bottom ?? '1') || Number(top) === 0) throw Error('Проверьте порядок производной в числителе и знаменателе');
+    if ((top ?? '1') !== (bottom ?? '1') || Number(top) === 0) throw Error(tr('diff.derivativeOrder'));
     derivative(name,axis,Number(top ?? 1));
   }
   if (symbol || !functionHeadOrAssignment(text)) {
@@ -39,7 +40,7 @@ export function equationInfo(text, names) {
     }
     if (timeAxis || calls.some(call => call.axis !== 'x')) {
       for (const call of calls) {
-        if (!call.order) throw Error('Укажите положительный порядок производной');
+        if (!call.order) throw Error(tr('diff.positiveOrder'));
         derivative(call.name,call.axis,call.order);
       }
     }
@@ -51,14 +52,14 @@ export function equationInfo(text, names) {
     // f'(x) of a previously defined function remains an ordinary call.
     const tail = text.slice(match.index+match[0].length).trimStart();
     if (name !== 'y' && tail.startsWith('(') && (names.has(name) || !/^\(\s*x\s*\)/.test(tail))) continue;
-    if (pde) throw Error('В частных производных укажите переменную, например df/dx');
+    if (pde) throw Error(tr('diff.variable'));
     unknown(name);
     order = Math.max(order,primes.trim().replaceAll(/\s/g,'').length);
   }
   if (!symbol) return;
   if (pde && (symbol === 't' || symbol === timeAxis || order > 2 || ![0,1,2,4].includes(space)))
-    throw Error('Используйте f(x, '+timeAxis+'), порядки 1, 2 или 4 по x и до 2 по '+timeAxis);
-  if (!pde && !(order >= 1 && order <= 8)) throw Error('Для ОДУ доступны порядки от 1 до 8');
+    throw Error(tr('diff.signature')+timeAxis+tr('diff.orders')+timeAxis);
+  if (!pde && !(order >= 1 && order <= 8)) throw Error(tr('diff.odeOrder'));
   return { type: pde ? 'pde' : 'ode', symbol, order, space, timeAxis };
 }
 
@@ -70,7 +71,7 @@ export function leibnizNode(token, equation) {
   const match = token.match(leibniz);
   if (!match) return;
   const [, top, symbol, time, axis] = match;
-  if (time && time !== equation.timeAxis) throw Error('Проверьте переменную времени в аргументах функции');
+  if (time && time !== equation.timeAxis) throw Error(tr('diff.timeVariable'));
   const value = Number(top ?? 1);
   const notation = { symbol, time, axis, order: value, partial: equation.type === 'pde' };
   return equation.type === 'pde' && axis === 'x' ? { spatialOrder: value, notation } :
@@ -87,17 +88,17 @@ const divide = (left,arg) => arg === one ? left : { op: 5, left, arg };
 // derivatives and a remainder. Keep arbitrary
 // expressions in the lower derivatives, e.g. y'' + sin(y) = 0.
 function split(root, order) {
-  const nonlinear = 'Старшая и пространственные производные должны входить линейно';
+  const nonlinear = tr('diff.nonlinear');
   function visit(node) {
     const key = node.spatialOrder || (node.op === stateOp && node.value === order ? 0 : undefined);
     if (key !== undefined) {
-      if (key === 3) throw Error('Третья производная по x в УЧП пока не поддерживается');
+      if (key === 3) throw Error(tr('diff.thirdDerivative'));
       const coeff = [zero,zero,zero,zero,zero];
       coeff[key] = one;
       return { rest: zero, coeff };
     }
     if (node.body || node.linear || node.approximation !== undefined || node.token === '{')
-      throw Error('В уравнении используйте скалярные функции без вложенных численных операций');
+      throw Error(tr('diff.scalar'));
     const left = node.left && visit(node.left), right = node.arg && visit(node.arg);
     if (node.args?.some(item => visit(item).coeff) || node.second && visit(node.second).coeff)
       throw Error(nonlinear);
@@ -117,18 +118,18 @@ function split(root, order) {
     throw Error(nonlinear);
   }
   const { rest, coeff } = visit(root);
-  if (!coeff || coeff[0] === zero) throw Error('Не найдена старшая производная');
+  if (!coeff || coeff[0] === zero) throw Error(tr('diff.missingHighest'));
   return { rest, coeff };
 }
 
 // Values are the method numbers in the Wasm interface, in declaration order.
 const methods = ['dopri','rk4','midpoint','characteristics','upwind','crank','implicit','verlet','waveRK','rannacher','spectral'];
-const spectral = { spectral:'Псевдоспектральный · Чебышёв' };
+const spectral = { spectral:'diff.spectral' };
 export const schemes = {
-  ode: { dopri: 'Дорман — Принс 5(4)', rk4: 'Рунге — Кутта 4', midpoint: 'Средняя точка', ...spectral },
-  transport: { characteristics: 'Характеристики', upwind: 'Против потока', ...spectral },
-  heat: { rannacher: 'Раннахер → Кранк — Николсон', crank: 'Кранк — Николсон', implicit: 'Неявный Эйлер', ...spectral },
-  wave: { verlet: 'Верле', waveRK: 'Рунге — Кутта 4', ...spectral },
+  ode: { dopri: 'diff.dopri', rk4: 'diff.rk4', midpoint: 'diff.midpoint', ...spectral },
+  transport: { characteristics: 'diff.characteristics', upwind: 'diff.upwind', ...spectral },
+  heat: { rannacher: 'diff.rannacher', crank: 'diff.crank', implicit: 'diff.implicit', ...spectral },
+  wave: { verlet: 'diff.verlet', waveRK: 'diff.rk4', ...spectral },
   fourth: spectral,
 };
 export const spectralNodes = [17,33,49,65];
@@ -174,7 +175,7 @@ function shoot(run, problem, targets, values) {
     const last = run({ ...trial, endpointOnly:true });
     return right.map(i => last[+targets[i][1]]-values[i]);
   };
-  const failure = 'Метод стрельбы не сошёлся. Проверьте независимость условий и длину интервала.';
+  const failure = tr('diff.shooting');
   for (let pass=0; pass<10; ++pass) {
     const r = residual();
     if (r.every((v,i) => Math.abs(v) <= 1e-8*(1+Math.abs(values[right[i]])))) return run(trial);
@@ -206,35 +207,35 @@ export function solveEquation(root, config, compile, field, evaluate, spatial, c
     return value;
   }
   const condition = (name,axis) => field(values[name],axis,values.sliders?.[name]?.factor);
-  const number = name => scalar(condition(name),'В качестве значения условия или границы укажите число или параметр');
+  const number = name => scalar(condition(name),tr('diff.condition'));
   const a = number('a'), b = number('b');
   if (!(b > a && Number.isFinite(b-a) && a+(b-a)/2048 > a && b-(b-a)/2048 < b))
-    throw Error('Укажите разные границы отрезка a < b');
+    throw Error(tr('diff.domain'));
   const spectral = values.method === 'spectral';
   const method = spectral && pde ? 11 : methods.indexOf(values.method);
   const problem = { order, method, a, b };
-  const coefficient = node => scalar(node,'Коэффициенты при производных должны быть числами или параметрами');
+  const coefficient = node => scalar(node,tr('diff.coefficients'));
   let denominator = leading;
   if (pde) {
     const k = coefficient(leading);
-    if (!k) throw Error('Коэффициент старшей производной по времени равен нулю');
+    if (!k) throw Error(tr('diff.zeroCoefficient'));
     denominator = { op:0, value:k };
     const speed = coefficient(first)/k, diffusion = -coefficient(second)/k, bending = coefficient(fourth)/k;
-    if (![speed,diffusion,bending].every(Number.isFinite)) throw Error('Проверьте коэффициенты уравнения');
+    if (![speed,diffusion,bending].every(Number.isFinite)) throw Error(tr('diff.invalidCoefficients'));
     if (config.space === 4 && !(bending > 0))
-      throw Error('Коэффициент при четвёртой производной по x в правой части должен быть отрицательным');
+      throw Error(tr('diff.bending'));
     if (family === 'wave' && speed)
-      throw Error('Для волнового уравнения укажите вторую производную по x без первой');
+      throw Error(tr('diff.wave'));
     if (config.space === 2 && !(diffusion > 0))
-      throw Error('Коэффициент при второй производной по x в правой части должен быть положительным');
+      throw Error(tr('diff.diffusion'));
     config.inflow = speed > 0 ? 'left' : speed < 0 ? 'right' : null;
     const end = number('end');
-    if (!(end/128 > 0)) throw Error('Время T должно быть положительным');
+    if (!(end/128 > 0)) throw Error(tr('slider.positiveTime'));
     Object.assign(config,{ a,b,end });
     const profile = (name,axis) => {
       const code = compile(condition(name,axis));
       if (code.some((op,i) => !(i%2) && [1,28,36].includes(op) && op !== (axis === 'x' ? 1 : 28)))
-        throw Error('В этом условии используйте только переменную '+axis);
+        throw Error(tr('diff.onlyVariable')+axis);
       return code;
     };
     const edge = name => config.space >= 2 || config.inflow === name ? profile(name,config.timeAxis) : null;
@@ -247,18 +248,18 @@ export function solveEquation(root, config, compile, field, evaluate, spatial, c
     }
   } else if (values.problem === 'boundary') {
     problem.targets = list(order,i => values['target'+i]);
-    if (new Set(problem.targets).size !== order) throw Error('Укажите разные граничные условия');
+    if (new Set(problem.targets).size !== order) throw Error(tr('diff.uniqueBoundary'));
     problem.boundary = list(order,i => number('boundary'+i));
   } else {
     problem.x0 = number('x0');
-    if (!(a <= problem.x0 && problem.x0 <= b)) throw Error('Начальная точка x₀ должна лежать на отрезке [a, b]');
+    if (!(a <= problem.x0 && problem.x0 <= b)) throw Error(tr('diff.initialPoint'));
     problem.initial = list(order,i => number('initial'+i));
   }
   problem.rhs = compile(divide(minus(rest),denominator));
   const key = JSON.stringify(problem);
   if (cache.equation?.key !== key) {
     const run = evaluate.equation;
-    if (!run) throw Error('Для решения уравнения требуется вычислительное ядро');
+    if (!run) throw Error(tr('diff.kernel'));
     const code = problem.targets && !spectral ? shoot(run,problem,problem.targets,problem.boundary) : run(problem);
     cache.equation = { key, code };
   }
@@ -267,7 +268,7 @@ export function solveEquation(root, config, compile, field, evaluate, spatial, c
   config.cornerMismatch = code.cornerMismatch;
   if (!pde || spatial) return code;
   const time = number('time');
-  if (!(0 <= time && time <= problem.end)) throw Error('Для графика выберите время '+config.timeAxis+' от 0 до T');
+  if (!(0 <= time && time <= problem.end)) throw Error(tr('diff.graphTime')+config.timeAxis+tr('diff.timeRange'));
   if (cache.equation.slice?.time !== time) cache.equation.slice = { ...code, time };
   return cache.equation.slice;
 }

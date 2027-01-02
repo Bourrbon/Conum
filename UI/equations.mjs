@@ -1,9 +1,10 @@
+import { tr } from '../i18n.mjs';
 import { schemes, spectralNodes } from 'differential';
 import { conditionNumber } from 'expression';
 import { createRange, createSliceRange } from 'sliders';
 
 const prime = (symbol,i) => symbol+(i > 3 ? '⁽'+'⁰¹²³⁴⁵⁶⁷'[i]+'⁾' : '′'.repeat(i));
-const titles = { ode:'ОДУ', transport:'Перенос', heat:'Диффузия', wave:'Волновое уравнение' };
+const titles = { ode:'eq.ode', transport:'eq.advection', heat:'eq.diffusion', wave:'eq.wave' };
 
 // Rebuild only when the number or meaning of fields changes. Incomplete
 // edits and errors must leave the input and its caret in place.
@@ -39,7 +40,7 @@ export function syncEquation(row, host, result, remember, refresh, sliders) {
     const select = document.createElement('select');
     select.name = name;
     select.setAttribute('aria-label',label);
-    for (const [value,text] of Object.entries(options)) select.add(new Option(text,value));
+    for (const [value,text] of Object.entries(options)) select.add(new Option(tr(text),value));
     select.onchange = () => change(select,name,select.value);
     parent.append(select);
     return select;
@@ -56,7 +57,7 @@ export function syncEquation(row, host, result, remember, refresh, sliders) {
     play.className = 'play';
     const factor = document.createElement('button');
     factor.className = 'condition-factor';
-    factor.title = 'Множитель выражения. Нажмите, чтобы вернуть 1';
+    factor.title = tr('eq.multiplierHint');
     factor.onclick = () => {
       control.stop();
       if (row[type]?.sliders?.[name]?.factor === undefined) return;
@@ -99,7 +100,7 @@ export function syncEquation(row, host, result, remember, refresh, sliders) {
       factor.textContent = '× '+String(multiplier).replace('-','−');
       play.disabled = control.range.disabled = empty;
       if (empty || wrapper.hidden) control.stop();
-      control.sync((factor.hidden ? 'Слайдер · ' : 'Множитель · ')+title,
+      control.sync((factor.hidden ? tr('eq.slider') : tr('eq.multiplier'))+title,
         empty ? (duration ? 1 : 0) : value ?? multiplier,bounds);
     };
   }
@@ -131,49 +132,50 @@ export function syncEquation(row, host, result, remember, refresh, sliders) {
     host.replaceChildren();
     const heading = line('scheme');
     const label = document.createElement('strong');
-    label.textContent = type === 'ode' ? 'ОДУ · '+order+'-й порядок' :
-      space === 4 ? 'УЧП · 4-й порядок по x' : space ? titles[family] : 'По '+t+' · '+order+'-й порядок';
+    label.textContent = type === 'ode' ? tr('eq.odeOrder').replace('{n}',order) :
+      space === 4 ? tr('eq.pdeOrder') : space ? tr(titles[family]) :
+      tr('eq.order').replace('{t}',t).replace('{n}',order);
     heading.append(label);
-    dropdown(heading,'method','Схема решения',space === 4 ? schemes.fourth : schemes[family]);
+    dropdown(heading,'method',tr('eq.method'),space === 4 ? schemes.fourth : schemes[family]);
     if (spectral && type === 'pde') {
-      dropdown(line(),'nodes','Узлы Чебышёва по x',Object.fromEntries(spectralNodes.map(n => [n,'Узлов по x — '+n])));
+      dropdown(line(),'nodes',tr('eq.chebyshev'),Object.fromEntries(spectralNodes.map(n => [n,tr('eq.nodes')+n])));
     }
     if (type === 'ode' && order > 1)
-      dropdown(line(),'problem','Тип условий',{ initial:'Начальные условия', boundary:spectral ? 'Краевые условия · коллокация' : 'Краевые условия · стрельба' });
+      dropdown(line(),'problem',tr('eq.type'),{ initial:tr('eq.initial'), boundary:spectral ? tr('eq.collocation') : tr('eq.shooting') });
     const domain = line('domain');
-    input(domain,'a','a =','Левая граница отрезка');
-    input(domain,'b','b =','Правая граница отрезка');
+    input(domain,'a','a =',tr('hint.left'));
+    input(domain,'b','b =',tr('hint.right'));
     if (type === 'ode') {
-      if (!boundary) input(domain,'x0','x₀ =','Начальная точка');
+      if (!boundary) input(domain,'x0','x₀ =',tr('eq.start'));
       const targets = {};
       for (const edge of ['a','b']) for (let i=0; i<order; ++i)
         targets[edge+i] = prime(symbol,i)+'('+edge+')';
       for (let i=0; i<order; ++i) {
         const parent = line(boundary ? 'boundary' : '');
         if (boundary) {
-          dropdown(parent,'target'+i,'Граничное условие '+(i+1),targets);
-          input(parent,'boundary'+i,'=','Значение на границе '+(i+1),true);
+          dropdown(parent,'target'+i,tr('eq.boundary')+(i+1),targets);
+          input(parent,'boundary'+i,'=',tr('eq.boundaryValue')+(i+1),true);
         } else {
           const label = prime(symbol,i)+'(x₀)';
-          input(parent,'initial'+i,label+' =','Начальное условие '+label,true);
+          input(parent,'initial'+i,label+' =',tr('eq.condition')+label,true);
         }
       }
     } else {
-      input(line(),'end','T =','Конечное время');
-      input(line(),'profile',symbol+'(x, 0) =','Начальный профиль по x',true);
-      if (order === 2) input(line(),'velocity','∂'+symbol+'/∂'+t+' (x, 0) =','Начальная скорость по x',true);
+      input(line(),'end','T =',tr('eq.end'));
+      input(line(),'profile',symbol+'(x, 0) =',tr('eq.profile'),true);
+      if (order === 2) input(line(),'velocity','∂'+symbol+'/∂'+t+' (x, 0) =',tr('eq.velocity'),true);
       for (const side of space ? ['left','right'] : []) {
         const left = side === 'left';
         const edge = line('edge');
         edge.dataset.side = side;
-        input(edge,side,symbol+'('+(left?'a':'b')+', '+t+') =',(left?'Левая':'Правая')+' граница по времени '+t,true);
+        input(edge,side,symbol+'('+(left?'a':'b')+', '+t+') =',(left?tr('eq.left'):tr('eq.right'))+tr('eq.boundaryTime')+t,true);
         if (space === 4)
           input(line(),side+'2','∂²'+symbol+'/∂x² ('+(left?'a':'b')+', '+t+') =',
-            'Вторая производная по x '+(left?'слева':'справа'),true);
+            tr('eq.secondDerivative')+(left?tr('eq.leftEnd'):tr('eq.rightEnd')),true);
       }
       if (!result.spatial) {
         const frame = line('time-slice');
-        const field = input(frame,'time',t+' =','Время среза');
+        const field = input(frame,'time',t+' =',tr('eq.sliceTime'));
         frame.control = createSliceRange(frame,sliders,row,(value,edit) => {
           if (edit) remember(edit);
           (row.pde ??= {}).time = String(value);
@@ -187,22 +189,22 @@ export function syncEquation(row, host, result, remember, refresh, sliders) {
         duration.addEventListener('focusin',frame.control.stop);
       }
       const help = document.createElement('small');
-      help.textContent = result.spatial ? 'По второй оси — время '+t+', высота — '+symbol+'(x, '+t+')' :
-        'Срез при 0 ≤ '+t+' ≤ T. В 3D видна вся поверхность.';
+      help.textContent = result.spatial ? tr('eq.timeAxis')+t+tr('eq.height')+symbol+'(x, '+t+')' :
+        tr('eq.sliceRange')+t+tr('eq.fullSurface');
       host.append(help);
       if (family === 'heat' || space === 4) {
         const zero = document.createElement('small');
         zero.className = 'zero-solution';
-        zero.textContent = 'Решение равно нулю. Попробуйте задать начальный профиль cos(pi*x/4) на отрезке [−2, 2].';
+        zero.textContent = tr('eq.zero');
         host.append(zero);
       }
       const notice = document.createElement('small');
       notice.className = 'corner-mismatch';
-      notice.textContent = 'При '+t+' = 0 условия на границе расходятся. В угловых точках взяты граничные значения.';
+      notice.textContent = tr('eq.at')+t+tr('eq.mismatch');
       host.append(notice);
       if (spectral) {
         const hint = document.createElement('small');
-        hint.textContent = 'Для гладких профилей. При скачках возможны колебания. Сравните решение при разном числе узлов.';
+        hint.textContent = tr('eq.smooth');
         host.append(hint);
       }
     }
@@ -221,5 +223,5 @@ export function syncEquation(row, host, result, remember, refresh, sliders) {
   const zero = host.querySelector('.zero-solution');
   if (zero) zero.hidden = !info.zeroSolution;
   const frame = host.querySelector('.time-slice');
-  frame?.control.sync('Время среза '+t,result.code?.time ?? 0,0,info.end ?? 1,!info.end);
+  frame?.control.sync(tr('eq.sliceTimeLabel')+t,result.code?.time ?? 0,0,info.end ?? 1,!info.end);
 }

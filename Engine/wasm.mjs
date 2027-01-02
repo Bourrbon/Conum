@@ -1,3 +1,4 @@
+import { tr } from '../i18n.mjs';
 export async function createKernel(bytes) {
   const { instance } = await WebAssembly.instantiate(bytes, { math: Math });
   const wasm = instance.exports;
@@ -13,17 +14,17 @@ export async function createKernel(bytes) {
       selected = undefined;
       table.set(code.samples);
       if (!wasm.selectSolution(code.samples.length, code.grid, code.time, code.spectral, code.cornerMismatch))
-        throw new RangeError('Некорректная таблица решения');
+        throw new RangeError(tr('wasm.invalidTable'));
       selected = code;
       complexProgram = false;
       return;
     }
     if (!(code instanceof Float64Array) || !code.length || code.length % 2 || code.length > instructions.length)
-      throw new RangeError('Некорректная длина программы');
+      throw new RangeError(tr('wasm.invalidLength'));
     instructions.set(code);
     if (!wasm.selectProgram(code.length / 2, complex)) {
       selected = undefined;
-      throw new RangeError('Некорректная программа вычислений');
+      throw new RangeError(tr('wasm.invalidProgram'));
     }
     selected = code;
     complexProgram = complex;
@@ -46,7 +47,7 @@ export async function createKernel(bytes) {
           const unit = nodes && i < 2 && 2*j !== n ? .5*(1-Math.cos(Math.PI*j/n)) : j/n;
           const x = j === n ? b : a+(b-a)*unit;
           const value = i < 2 ? evaluate(code,x) : evaluate(code,0,end*(j/n));
-          if (!Number.isFinite(value)) throw Error('Условие не определено на всём отрезке');
+          if (!Number.isFinite(value)) throw Error(tr('wasm.condition'));
           conditions[offset+j] = value;
           if (!j && (i === 2 || i === 3)) {
             const start = conditions[i === 2 ? 0 : nodes ? nodes-1 : nx];
@@ -65,11 +66,11 @@ export async function createKernel(bytes) {
     const stationary = !rhs.some((op,i) => !(i%2) && (op === 28 || op === 61));
     const size = wasm.solveEquation(rhs.length/2,order,method,a,b,grid ? end : x0 ?? a,speed,diffusion,stationary,
       nodes ? nodes-1 : 0,bending,!!targets && !initial);
-    if (size === -5) throw Error('Недостаточно узлов Чебышёва для этого решения. Уменьшите отрезок или смените схему.');
-    if (size === -4) throw Error('Коллокация не сошлась. Проверьте условия или уменьшите интервал расчёта.');
-    if (size === -3) throw Error('Проверьте формулу уравнения и порядок производных');
-    if (size === -2) throw Error('Превышен лимит шагов. Уменьшите интервал или время расчёта.');
-    if (size <= 0) throw Error('Решение не определено или расходится. Проверьте условия и интервал.');
+    if (size === -5) throw Error(tr('wasm.tooFewNodes'));
+    if (size === -4) throw Error(tr('wasm.collocation'));
+    if (size === -3) throw Error(tr('wasm.equation'));
+    if (size === -2) throw Error(tr('wasm.stepLimit'));
+    if (size <= 0) throw Error(tr('wasm.divergent'));
     if (endpointOnly) return conditions.slice(0,order);
     const samples = table.slice(0,size);
     // Adaptive diffusion rows start with a time stamp, even for u = 0.
@@ -80,11 +81,11 @@ export async function createKernel(bytes) {
   evaluate.approximate = (code, a, b, axis, op, parameter, center) => {
     select(code);
     const count = wasm.approximate(a,b,op,parameter,center,axis === 'y');
-    if (wasm.exhausted()) throw Error('Слишком много вычислений для аппроксимации');
-    if (count === -2) throw Error('Не удалось вычислить ряд Тейлора. Проверьте производные в центре разложения или измените центр.');
-    if (count === -3) throw Error('Не удалось построить аппроксимацию Паде. Измените степени числителя и знаменателя или центр.');
-    if (count === -4) throw Error('Переполнение коэффициентов. Уменьшите порядок или измените отрезок.');
-    if (count <= 0) throw Error('Проверьте значения функции на всём отрезке аппроксимации, включая границы');
+    if (wasm.exhausted()) throw Error(tr('wasm.approxLimit'));
+    if (count === -2) throw Error(tr('wasm.taylor'));
+    if (count === -3) throw Error(tr('wasm.pade'));
+    if (count === -4) throw Error(tr('wasm.overflow'));
+    if (count <= 0) throw Error(tr('wasm.interval'));
     return { coefficients: new Float64Array(wasm.memory.buffer,wasm.fitCoefficients(),count).slice(), rms: wasm.fitRms() };
   };
   return {
@@ -109,13 +110,13 @@ export async function createKernel(bytes) {
     },
     surface(code, radius, implicit = false, complex = false, realImag = false, axes = {}) {
       if (realImag) complex = true;
-      if (complex && implicit) throw new RangeError('Задайте комплексную функцию в виде f(z)');
+      if (complex && implicit) throw new RangeError(tr('wasm.complex'));
       select(code, complex);
       const { radii = [radius, radius, radius], logs = [false, false, false] } = axes;
       const centers = axes.centers ?? [0, 0, complex && !realImag && !logs[2] ? radii[2] : 0];
       const count = wasm.surface(...radii, ...logs, implicit, complex, realImag, ...centers);
       if (count < 0 || wasm.exhausted())
-        throw new RangeError('Слишком много вычислений для поверхности. Упростите выражение или увеличьте масштаб.');
+        throw new RangeError(tr('wasm.surfaceLimit'));
       return {
         vertices: new Float32Array(wasm.memory.buffer, wasm.vertices(), wasm.vertexCount() * 6).slice(),
         indices: new Uint32Array(wasm.memory.buffer, wasm.indices(), count).slice(),
@@ -138,7 +139,7 @@ export async function createKernel(bytes) {
       select(code, !!view.component);
       const n = wasm.samplePlane(view.width, view.height, view.sx ?? view.scale, view.sy ?? view.scale,
         view.ox, view.oy, view.logX, view.logY, view.axis ?? 3,view.fixed ?? 0,view.component ?? 0,implicit);
-      if (wasm.exhausted()) throw new RangeError('Слишком много вычислений для графика. Уменьшите число слагаемых или разбиений либо ослабьте допуск.');
+      if (wasm.exhausted()) throw new RangeError(tr('wasm.graphLimit'));
       return output.subarray(0, n * 4);
     },
   };

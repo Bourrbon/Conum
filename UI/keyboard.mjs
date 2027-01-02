@@ -1,3 +1,4 @@
+import { tr } from '../i18n.mjs';
 import { icon } from 'icons';
 import { isVariadic, normalize, trigNames } from 'expression';
 import { linearCalls } from 'linear';
@@ -12,8 +13,8 @@ export function setupKeyboard(resolveField, nextRow, addOperation, isVector) {
   const switchLayout = document.querySelector('#toggle-trig');
   let axis = 'x';
   const labels = {
-    backspace: 'Стереть', left: 'Влево', right: 'Вправо', enter: 'Новая строка', 'aₙ': 'Нижний индекс',
-    'x²': 'Квадрат', 'xⁿ': 'Степень', '√': 'Квадратный корень',
+    backspace: 'key.erase', left: 'key.left', right: 'key.right', enter: 'key.enter', 'aₙ': 'key.subscript',
+    'x²': 'key.square', 'xⁿ': 'key.power', '√': 'key.sqrt',
   };
   const names = [
     'a', 'b', 'c', 'aₙ', 'y', '=',
@@ -116,21 +117,21 @@ export function setupKeyboard(resolveField, nextRow, addOperation, isVector) {
   const linear = document.createElement('div');
   linear.id = 'linear-keys';
   linear.hidden = true;
-  for (const key of ['2×2','3×3','m×n','{}','A','B','v','u',...linearCalls,'exp',';','Назад']) {
+  for (const key of ['2×2','3×3','m×n','{}','A','B','v','u',...linearCalls,'exp',';','key.back']) {
     const button = document.createElement('button');
     button.textContent = key;
     if (key === 'm×n') {
       button.id = 'create-matrix';
-      button.title = 'Создать матрицу произвольного размера';
+      button.title = 'key.matrix';
       button.setAttribute('aria-haspopup', 'dialog');
     }
-    if (key === 'solve') button.title = 'solve(A; b) — решение системы A·x = b';
-    if (key === 'exp') button.title = 'exp(A) — матричная экспонента';
+    if (key === 'solve') button.title = 'key.solve';
+    if (key === 'exp') button.title = 'key.exp';
     button.onmousedown = e => e.preventDefault();
     button.onclick = () => {
       linear.hidden = true;
       if (key === 'm×n') addOperation(button.id);
-      else if (key !== 'Назад') press(key, key === 'exp' || linearCalls.includes(key));
+      else if (key !== 'key.back') press(key, key === 'exp' || linearCalls.includes(key));
     };
     linear.append(button);
   }
@@ -139,10 +140,13 @@ export function setupKeyboard(resolveField, nextRow, addOperation, isVector) {
     linear.hidden = false;
     keys.scrollTop = 0;
   };
+  function updateLayoutLabel() {
+    switchLayout.textContent = trig.hidden ? tr('ui.trig') : tr('key.basic');
+  }
   function setTrig(show) {
     linear.hidden = true;
     trig.hidden = !show;
-    switchLayout.textContent = show ? '123 · Основная' : 'Тригонометрия';
+    updateLayoutLabel();
     keys.scrollTop = 0;
   }
   switchLayout.onmousedown = e => e.preventDefault();
@@ -163,6 +167,7 @@ export function setupKeyboard(resolveField, nextRow, addOperation, isVector) {
   toggle.onmousedown = e => e.preventDefault();
   toggle.onclick = () => toggleKeys(keys.hidden);
   function setMode(mode) {
+    updateLayoutLabel();
     linear.hidden = true;
     const complex = mode === 'complex';
     keys.querySelector('#real-keys').hidden = complex;
