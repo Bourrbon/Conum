@@ -1,8 +1,54 @@
 import { tr } from '../i18n.mjs';
 import { gridStep, formatNumber, axisPosition, axisTicks, axisOpacity } from 'grid';
 import { limitCenter } from 'scale';
-import { projection, surfaceRenderer, rasterize, pickSurface, phaseStops, phaseColor,
+import { projection, surfaceRenderer, rasterize, pickSurface, markOccluded, phaseStops, phaseColor,
   imaginaryStops, imaginaryColor } from 'surfaces';
+import { surfaceCrossings } from 'seams';
+import { drawNode } from 'preview';
+
+export function drawCrossings(ctx,v,colors) {
+  if (!v.crossings.length) return;
+  ctx.save();
+  ctx.setTransform(v.dpr,0,0,v.dpr,0,0);
+  ctx.lineCap = 'round';
+  for (const hidden of [true,false]) {
+    ctx.globalAlpha = hidden ? .38 : 1;
+    ctx.beginPath();
+    for (const stroke of v.crossings) {
+      if (!!stroke.hidden!==hidden || stroke.point) continue;
+      ctx.moveTo(stroke.a[0],stroke.a[1]);
+      ctx.lineTo(stroke.b[0],stroke.b[1]);
+    }
+    ctx.lineWidth = 4.5;
+    ctx.strokeStyle = colors.background;
+    ctx.stroke();
+    ctx.lineWidth = 2.3;
+    ctx.strokeStyle = colors.label;
+    ctx.stroke();
+    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = colors.background;
+    ctx.fillStyle = colors.label;
+    for (const { a,point,hidden:covered } of v.crossings)
+      if (point && !!covered===hidden) drawNode(ctx,a[0],a[1],4.8);
+  }
+  ctx.restore();
+}
+
+function pickCrossing({ v,crossings,color },p,touch) {
+  let best = touch ? 22 : 8, depth = -Infinity, hit;
+  for (const { a,b,start,end } of crossings) {
+    const dx = b[0]-a[0], dy = b[1]-a[1];
+    const t = Math.max(0,Math.min(1,((p.x-a[0])*dx+(p.y-a[1])*dy)/(dx*dx+dy*dy || 1)));
+    const px = a[0]+t*dx, py = a[1]+t*dy, z = a[2]+t*(b[2]-a[2]);
+    const d = Math.hypot(p.x-px,p.y-py);
+    if (d>best || d===best && z<=depth) continue;
+    best = d;
+    depth = z;
+    const position = start.map((n,i) => v.centers[i]+v.radii[i]*(n+t*(end[i]-n)));
+    hit = { px,py,position,coords:position.map((n,i) => v.logs[i] ? 10**n : n),color };
+  }
+  return hit;
+}
 
 // Keep the picked point at the same place in the newly sampled cube.
 // In empty space use the plane through the center facing the camera.
@@ -233,6 +279,26 @@ function drawAxes(ctx, v, settings, colors, { ticks, axes, origin }) {
 export function createSpace(kernel, host, redraw) {
   const renderer = surfaceRenderer(host, redraw);
   const samples = new WeakMap();
+  const pairs = new WeakMap();
+  function intersections(v,meshes) {
+    const strokes = [];
+    const screen = p => [...v.xy(...p),p[0]*v.depth[0]+p[1]*v.depth[1]+p[2]*v.depth[2]];
+    for (let i=0; i<meshes.length; i++) for (let j=i+1; j<meshes.length; j++) {
+      const a = meshes[i], b = meshes[j];
+      if (!pairs.has(a.mesh)) pairs.set(a.mesh,new WeakMap());
+      const cache = pairs.get(a.mesh);
+      if (!cache.has(b.mesh)) cache.set(b.mesh,surfaceCrossings(kernel,v,a,b));
+      const { lines,points } = cache.get(b.mesh);
+      for (const [start,end] of lines)
+        strokes.push({ start,end,a:screen(start),b:screen(end) });
+      for (const start of points) {
+        const a = screen(start);
+        strokes.push({ start,end:start,a,b:a,point:true });
+      }
+    }
+    if (strokes.length) markOccluded(v,meshes,strokes);
+    return strokes;
+  }
   let mask;
   // Preserve the bare grid under translucent surfaces. Saturating the alpha
   // of a copy leaves the actual surface colors and opacity untouched.
@@ -305,6 +371,7 @@ export function createSpace(kernel, host, redraw) {
       });
       v.gridOffset = v.lines.map((lines,i) => (v.centers[i]/v.radii[i]*lines) % 1);
       const layout = frame(ctx, v, settings, colors, bands);
+      const crossings = intersections(v,meshes);
       let layer;
       if (exporting) {
         layer = document.createElement('canvas');
@@ -312,7 +379,7 @@ export function createSpace(kernel, host, redraw) {
         layer.height = ctx.canvas.height;
         rasterize(layer.getContext('2d'), v, meshes);
       } else {
-        visible = { v, meshes };
+        visible = { v, meshes, crossings, color:colors.label };
         layer = renderer.draw(v, meshes);
       }
       if (settings.axes) {
@@ -329,11 +396,13 @@ export function createSpace(kernel, host, redraw) {
         ctx.resetTransform();
         ctx.drawImage(layer, 0, 0);
       }
-      return { ...v, axes: layout.axes, faces: layout.faces };
+      return { ...v, crossings, axes: layout.axes, faces: layout.faces };
     },
-    hit(p) { return visible && pickSurface(visible.v, visible.meshes, p); },
-    pick(p) {
-      const hit = this.hit(p);
+    hit(p,touch) {
+      return visible && (pickCrossing(visible,p,touch) ?? pickSurface(visible.v, visible.meshes, p));
+    },
+    pick(p,touch) {
+      const hit = this.hit(p,touch);
       if (!hit?.curve?.complex) return hit;
       const [x,y] = hit.coords;
       const { re, im } = kernel.evaluateComplex(hit.curve.code, x, y);

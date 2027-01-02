@@ -20,6 +20,8 @@ const modules = {
   wasm: 'Engine/wasm.mjs',
   renderer: 'Engine/renderer.mjs',
   grid: 'Engine/grid.mjs',
+  crossings: 'Engine/crossings.mjs',
+  seams: 'Engine/seams.mjs',
   scale: 'Engine/scale.mjs',
   surfaces: 'Engine/surfaces.mjs',
   project: 'UI/project.mjs',
@@ -65,6 +67,8 @@ for (const entry of readdirSync('locales', { withFileTypes: true })) {
       throw Error('Missing or invalid translation in ' + messages + ' for ' + key);
   }
   for (const key of Object.keys(catalog)) {
+    // Some languages distinguish polynomial degree from the power key.
+    if (key === 'expr.degree' && typeof catalog[key] === 'string' && catalog[key].trim() && !placeholders(catalog[key])) continue;
     if (!Object.hasOwn(reference, key)) throw Error('Unknown translation in ' + messages + ' for ' + key);
   }
   languages[code] = { name: catalog.nativeName, label: catalog.switchLabel, messages, guide };

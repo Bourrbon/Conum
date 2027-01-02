@@ -87,7 +87,11 @@ export function setupLanguage(onChange, toast) {
     button.setAttribute('aria-hidden', 'true');
     button.tabIndex = -1;
     picker.hidden = false;
-    for (const code of codes) picker.add(new Option(locales[code].name, code));
+    for (const code of codes) {
+      const option = new Option(locales[code].name, code);
+      option.lang = code;
+      picker.add(option);
+    }
     picker.onchange = () => change(picker.value);
   } else button.onclick = () => change(button.lang);
 
@@ -99,7 +103,8 @@ export function setupLanguage(onChange, toast) {
     button.setAttribute('aria-label', button.title);
     if (!picker.hidden) {
       picker.value = language;
-      picker.setAttribute('aria-label', tr('ui.language'));
+      picker.title = tr('ui.language');
+      picker.setAttribute('aria-label', picker.title);
     }
     for (const update of labels) update();
   }

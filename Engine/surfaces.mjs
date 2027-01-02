@@ -304,6 +304,47 @@ function project(v, item) {
   return item.screen = screen;
 }
 
+// Sparse depth test for intersection strokes. Bucket their midpoints instead
+// of reading the GPU buffer or rasterizing another full-resolution image.
+export function markOccluded(v, meshes, strokes) {
+  const cells = new Map(), tile = x => Math.floor(x/12);
+  for (const stroke of strokes) {
+    const { a,b } = stroke;
+    const x = (a[0]+b[0])/2, y = (a[1]+b[1])/2;
+    const key = tile(x)+65536*tile(y);
+    if (!cells.has(key)) cells.set(key,[]);
+    cells.get(key).push({ x,y,z:(a[2]+b[2])/2,stroke });
+  }
+  for (const item of meshes) {
+    if (item.curve.opacity<1) continue;
+    const p = project(v,item), idx = item.mesh.indices;
+    for (let k=0; k<idx.length; k+=3) {
+      const i = 3*idx[k], j = 3*idx[k+1], l = 3*idx[k+2];
+      const x = p[i], y = p[i+1], u = p[j]-x, w = p[l]-x, s = p[j+1]-y, t = p[l+1]-y;
+      const det = u*t-w*s;
+      if (!det) continue;
+      const left = tile(Math.min(x,p[j],p[l])), right = tile(Math.max(x,p[j],p[l]));
+      const top = tile(Math.max(0,Math.min(y,p[j+1],p[l+1])));
+      const bottom = tile(Math.min(v.height,Math.max(y,p[j+1],p[l+1])));
+      for (let col=left; col<=right; col++) for (let row=top; row<=bottom; row++) {
+        const bucket = cells.get(col+65536*row);
+        if (!bucket) continue;
+        for (const sample of bucket) {
+          if (sample.stroke.hidden) continue;
+          const dx = sample.x-x, dy = sample.y-y;
+          const b = (dx*t-dy*w)/det, c = (dy*u-dx*s)/det;
+          if (b<0 || c<0 || b+c>1) continue;
+          const z = (1-b-c)*p[i+2]+b*p[j+2]+c*p[l+2];
+          if (z <= sample.z+.025) continue;
+          const vertices = item.mesh.vertices;
+          const height = (1-b-c)*vertices[2*i+2]+b*vertices[2*j+2]+c*vertices[2*l+2];
+          if (Math.abs(height)<=1.00001) sample.stroke.hidden = true;
+        }
+      }
+    }
+  }
+}
+
 export function pickSurface(v, meshes, { x, y }) {
   let best = -Infinity, match;
   for (const item of meshes) {

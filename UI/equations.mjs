@@ -168,7 +168,8 @@ export function syncEquation(row, host, result, remember, refresh, sliders) {
         const left = side === 'left';
         const edge = line('edge');
         edge.dataset.side = side;
-        input(edge,side,symbol+'('+(left?'a':'b')+', '+t+') =',(left?tr('eq.left'):tr('eq.right'))+tr('eq.boundaryTime')+t,true);
+        input(edge,side,symbol+'('+(left?'a':'b')+', '+t+') =',
+          tr(left ? 'eq.left' : 'eq.right').replace('{t}',t),true);
         if (space === 4)
           input(line(),side+'2','∂²'+symbol+'/∂x² ('+(left?'a':'b')+', '+t+') =',
             tr('eq.secondDerivative')+(left?tr('eq.leftEnd'):tr('eq.rightEnd')),true);

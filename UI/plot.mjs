@@ -5,6 +5,7 @@ import { grid, labels, formatNumber, formatComplex, formatAxis, axisValue, axisP
 import { createRenderer, exportCurves, strokeSegments } from 'renderer';
 import { icon } from 'icons';
 import { planeScale, limitCenter } from 'scale';
+import { planeCrossings } from 'crossings';
 
 export const initialOrbit = () => ({ yaw: .65, pitch: .78, zoom: 1, focus: [0,0,0] });
 let spaceModule;
@@ -80,7 +81,6 @@ export function createPlot(kernel, readCurves, save) {
       ox: width / 2 - camera.x * sx, oy: height / 2 + camera.y * sy, ...slice };
   }
   function sample(curve, v) {
-    if (!section && !curve.implicit && !curve.report) return kernel.sample(curve.code, v);
     // Keep an owned copy for hit testing, export and unrelated slider changes.
     const saved = samples.get(curve.code);
     if (saved && ['width','height','sx','sy','ox','oy','logX','logY','axis','fixed','component']
@@ -126,14 +126,17 @@ export function createPlot(kernel, readCurves, save) {
     ctx.restore();
   }
   const interceptCache = new WeakMap();
+  let crossings;
   let markers = [];
   function drawPlane(ctx,v,curves,exporting = false) {
     const points = [];
+    const strokes = [];
     const key = [v.width,v.height,v.sx,v.sy,v.ox,v.oy,v.logX,v.logY].join();
     const show = modeState[0] === '2d' && !section && settings.axes &&
       ((v.ox >= 0 && v.ox <= v.width) || (v.oy >= 0 && v.oy <= v.height));
     function withPoints(curve,view) {
       const segments = sample(curve,view);
+      if (!preview && segments.length) strokes.push({ curve,segments });
       if (show && segments.length) {
         let saved = interceptCache.get(curve.code);
         if (saved?.key !== key) {
@@ -152,18 +155,26 @@ export function createPlot(kernel, readCurves, save) {
     if (exporting) exportCurves(ctx,v,lines,withPoints);
     else {
       renderer.render(v,lines,withPoints);
-      markers = points;
       ctx.resetTransform();
       ctx.clearRect(0,0,labelCanvas.width,labelCanvas.height);
     }
+    if (strokes.length > 1) {
+      if (crossings?.strokes.length !== strokes.length ||
+          strokes.some(({segments},i) => segments !== crossings.strokes[i].segments))
+        crossings = { strokes, hits:planeCrossings(kernel,v,strokes) };
+      for (const hit of crossings.hits)
+        points.push({ ...hit, color:colors.label, crossing:true });
+    } else crossings = undefined;
+    if (!exporting) markers = points;
     if (!preview) drawArrows(ctx,v,curves);
     labels(ctx,v,settings,colors);
     ctx.save();
     ctx.setTransform(v.dpr,0,0,v.dpr,0,0);
     ctx.lineWidth = 1.6;
     for (const point of points) {
-      ctx.fillStyle = ctx.strokeStyle = point.color;
-      drawNode(ctx,point.px,point.py);
+      ctx.fillStyle = point.color;
+      ctx.strokeStyle = point.crossing ? colors.background : point.color;
+      drawNode(ctx,point.px,point.py,point.crossing ? 4.8 : 3.2);
     }
     ctx.restore();
   }
@@ -178,12 +189,13 @@ export function createPlot(kernel, readCurves, save) {
       if (gridCanvas.width !== w) gridCanvas.width = w;
       if (gridCanvas.height !== h) gridCanvas.height = h;
       const scene = space.draw(gridContext, v, activeOrbit, settings, colors, curves);
-      labelCanvas.hidden = !curves.some(c => c.data);
+      labelCanvas.hidden = !scene.crossings.length && !curves.some(c => c.data);
       if (!labelCanvas.hidden) {
         if (labelCanvas.width !== w) labelCanvas.width = w;
         if (labelCanvas.height !== h) labelCanvas.height = h;
         labelContext.resetTransform();
         labelContext.clearRect(0,0,w,h);
+        spaceModule.drawCrossings(labelContext,scene,colors);
         drawArrows(labelContext,scene,curves,settings.labels && colors.background);
       }
       return;
@@ -315,7 +327,7 @@ export function createPlot(kernel, readCurves, save) {
     if (!settings.probe) return;
     const v = view();
     if (spatial) {
-      const hit = space.pick(p);
+      const hit = space.pick(p,touch);
       if (hit) showProbe(hit, hit.coords, v, clamp(Math.ceil(Math.log10(Math.max(...zooms(activeOrbit))))+3, 3, 17));
       return;
     }
@@ -337,8 +349,12 @@ export function createPlot(kernel, readCurves, save) {
       const d = Math.hypot(hit.px-p.x,hit.py-p.y);
       if (d <= best) { best = d; match = hit; }
     }
-    if (match) return showProbe(match,[match.x,match.y],v,
-      clamp(Math.ceil(Math.log10(Math.max(v.sx,v.sy))) + 4, 8, 17));
+    if (match) {
+      const coords = [match.x,match.y];
+      if (section) coords.splice(section.axis,0,section.fixed);
+      return showProbe(match,coords,section ? { ...v,...settings } : v,
+        clamp(Math.ceil(Math.log10(Math.max(v.sx,v.sy))) + 4, 8, 17));
+    }
     for (const curve of visibleCurves()) {
       if (!curve.code) continue;
       const hit = curve.implicit ? nearestContour(curve, v, p, best)
@@ -672,6 +688,7 @@ export function createPlot(kernel, readCurves, save) {
       if (spatial) {
         const curves = readCurves();
         const scene = space.draw(ctx, v, activeOrbit, settings, colors, curves, true);
+        spaceModule.drawCrossings(ctx,scene,colors);
         drawArrows(ctx,scene,curves,settings.labels && colors.background);
         canvas.toBlob(callback);
         return;

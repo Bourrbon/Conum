@@ -1,0 +1,68 @@
+<h3>快速入门</h3>
+<p>每行输入一个表达式。按 <kbd>Enter</kbd> 添加一行，也可一次粘贴多行。点击图形标题可按主题浏览示例。</p>
+<div class="examples"><code>2sin(x)</code><code>x^2 + y^2 = 9</code><code>x = 2</code><code>xy = 1</code></div>
+<p>点击公式定位光标，双击选择数字或符号。用 <kbd>/</kbd> 输入分数，<kbd>^</kbd> 输入幂，<kbd>_</kbd> 输入下标。</p>
+<p>输入 <code>a = 2</code> 和 <code>y = ax + b</code>。点击方程下的 <b>b</b> 添加滑块。点击任一端点设置范围和步长，点击播放按钮开始动画。</p>
+<p>输入 <code>a_0 = 6*0.154</code> 后，右侧会显示 <b>0.924</b>。可在其他行中引用结果，如 <code>a_0 + a</code>。输入 <code>y = 3</code> 可绘制水平线。</p>
+<p>定义 <code>f_1 = x^2</code>，在另一行输入 <code>y = f_1 + x</code> 或 <code>f_1(3)</code>。单写函数名等同于 <code>f_1(x)</code>。行的顺序不影响结果。</p>
+<p>乘号可以省略。支持 π、e、abs、exp、ln、log（以 10 为底）、log2、floor、ceil、round、sign 和以弧度为单位的三角函数。</p>
+<p>打开表达式下方的“<b>键盘</b>”可输入 ∫、Σ、d/dx、Γ、! 和 ∞。在 3D ℂ 中求导键为 d/dz。先选中部分公式，即可对所选内容应用函数。</p>
+<p>“<b>三角函数</b>”每行有四种形式，如 <code>sin</code>、<code>asin</code>、<code>sinh</code> 和 <code>asinh</code>。对于实数输入，<code>acot</code> 返回开区间 (0, π) 内的角度。</p>
+<p>也可使用别名 <code>arcsin(x)</code>、<code>arccos(x)</code>、<code>arctg(x)</code>、<code>arcctg(x)</code>、<code>sh(x)</code>、<code>ch(x)</code>、<code>th(x)</code> 和 <code>cth(x)</code>。试试 <code>diff(asinh(x))</code> 或 3D ℂ 中的 <code>f(z) = tanh(z)</code>。</p>
+<p>阶乘 <code>x!</code> 等于 <code>gamma(x+1)</code>。也可输入 <code>Γ(x)</code>。试试 <code>sin(x!)</code>、<code>ln(x!)</code>、<code>diff(x!)</code>、<code>int(t!; t; 0; x)</code> 或 3D ℂ 中的 <code>f(z) = z!</code>。负整数的阶乘未定义。</p>
+<h3>查看图形</h3>
+<p>在二维图中，彩色圆点表示曲线与坐标轴的交点，带描边的圆点表示曲线之间的交点。截面图中也会标出曲线之间的交点。在三维图中，曲面之间的交线和切点会高亮显示，被遮挡的部分颜色较淡。将指针移到点或曲线上，或轻触相应位置，即可查看坐标。双指平移，捏合或滚动滚轮缩放。</p>
+<p>在三维模式下试试 <code>z = sin(x)cos(y)</code> 或 <code>x^2+y^2+z^2=9</code>。用鼠标左键或单指拖动以旋转。按住滚轮拖动或用双指在 X–Y 或 Re–Im 平面内平移。参见“<b>绘图</b> → <b>三维波形</b>”。</p>
+<p>按住 <kbd>Shift</kbd> 拖动某一坐标轴或在其附近滚动，仅缩放该轴。三维模式下请指向边框上的刻度。点击绘图区的房屋图标可重置视图。关闭“<b>固定三维坐标轴</b>”后，坐标轴可随旋转切换所在棱边。</p>
+<p>每个轴可单独开启对数刻度。只显示正值，每一格代表乘以 10。双对数坐标下 <code>y = x^2</code> 为直线。</p>
+<p>选择“<b>截面</b>”并固定一个坐标。对于 <code>z = x^2 + y^2</code>，取 y = 1 得抛物线，取 z = 4 得圆。按 ↑ ↓ 每次调整 0.1，按住 Shift 时每次调整 1。点击 × 或“<b>截面</b>”返回曲面。</p>
+<h3>复变函数</h3>
+<p>在 3D ℂ 的默认 Re–Im 视图中，高度表示 Re f(z)，颜色表示 Im f(z)。色标在左下方。试试 <code>f(z) = z^2</code> 或“<b>绘图</b> → <b>3D ℂ 中 z 的平方 · Re–Im</b>”。</p>
+<p>切换到 <b>|f| · arg</b>，输入 <code>f(z) = z^2 + 1</code> 或 <code>sin(z)</code>。在 z = x + iy 平面上方，高度为 |f(z)|，颜色表示从 −π 到 π 的辐角。零的辐角未定义。将指针移到曲面上查看函数值。</p>
+<p>试试 <code>f(1+i)</code>、<code>conj(z)</code>、<code>re(z)</code>、<code>im(z)</code> 和 <code>arg(z)</code>。输入 <code>w = 2i</code> 绘制常值曲面。可在 ••• 中关闭“<b>按辐角着色</b>”。参见“<b>绘图</b> → <b>3D ℂ 中的零点与极点</b>”。</p>
+<p><b>z̅</b> 键对选中部分取复共轭，并在上方显示横线。<code>conj(2+3i)</code> 得到 2 − 3i。对于 <code>f(z) = z^2+i</code>，<code>g(z) = conj(f(z))</code> 将虚部变号。</p>
+<p>固定 Re z 或 Im z，选择实部、虚部、模或辐角。对于 <code>f(z) = z^2</code>，当 Im z = 1 时，Re f(z) = x² − 1。固定分量的值可绘制等值线。</p>
+<h3>组合多个函数</h3>
+<p><code>max</code> 和 <code>min</code> 逐点取最大值和最小值。定义 <code>f_1 = sin(x)</code> 和 <code>f_2 = cos(x)</code>，再绘制 <code>y = max(f_1, f_2, 0)</code>。三维模式下可试 <code>z = min(x, y, 1)</code>。若以逗号作小数点，请用分号分隔参数，如 <code>max(x; 0,5)</code>。</p>
+<p><code>avg</code> 和 <code>geom_mean</code> 分别计算两个或更多值的算术平均值和几何平均值。<code>avg(2, 8)</code> 得 5，<code>geom_mean(2, 8)</code> 得 4。几何平均值要求输入非负，任一输入为零时结果为零。</p>
+<p>将函数组合成 <code>v_1 = {f_1, f_2}</code>。<code>max(v_1)</code> 选择较大值，<code>avg(v_1, 0)</code> 对三个值求平均。<code>min</code> 和 <code>geom_mean</code> 也接受向量。按 <b>{ }</b> 用花括号包住所选内容。</p>
+<h3>线性代数</h3>
+<p>分三行输入 <code>v = {3, 2}</code>、<code>A = {{0, -1}, {1, 0}}</code> 和 <code>w = A*v</code>。这会将 v 逆时针旋转 90°，箭头 w 指向 (−2, 3)。</p>
+<p>打开 <b>[A] → m×n</b>，设置行数和列数，再填写单元格。空白单元格视为零。要给矩阵命名，请先输入 <code>A =</code>。</p>
+<p>矩阵生成的向量场在每个点 p 显示 A·p，所有箭头共用同一比例尺。在 ••• 中设置可见性和样式。二维模式使用两个坐标或 2×2 矩阵，三维模式使用三个坐标或 3×3 矩阵。请使用线性刻度并关闭截面。</p>
+<p>选择“••• → <b>投影</b>”。箭头从原点沿 X、Y 轴指向对应坐标值。三维模式下还可选择 Z 轴及 XY、XZ、YZ 平面。</p>
+<p>试试 <code>u+v</code>、<code>2*v</code>、<code>v/2</code>、点积 <code>dot(u,v)</code> 或 <code>u*v</code>、长度 <code>norm(v)</code>、单位向量 <code>unit(v)</code> 和三维叉积 <code>cross(u,v)</code>。</p>
+<p>矩阵支持加减、乘法 <code>A*B</code>、整数次幂、<code>transpose(A)</code>、<code>rank(A)</code>、<code>trace(A)</code>、<code>det(A)</code> 和逆矩阵 <code>inv(A)</code>。用 <code>solve(A,b)</code> 求解 A·x = b。可用滑块调整参数。</p>
+<p>要计算方阵 A 的矩阵指数函数，请选择 <b>[A] → exp</b>。<code>exp(A)</code> 和 <code>e^A</code> 通过泰勒级数 <code>I + A + A^2/2! + …</code> 求值。当 <code>b &gt; 0</code> 时，<code>b^A</code> = <code>exp(ln(b)*A)</code>。若 <code>A = {{0,1},{0,0}}</code>，则 <code>2^A</code> 得到 <code>{{1,ln(2)},{0,1}}</code>。</p>
+<h3>级数与逼近</h3>
+<p>按 <b>Σ</b> 插入求和。<code>sum(n^2; n; 1; 10)</code> 依次指定通项、索引、下限和上限，结果为 385。</p>
+<p>输入 <code>y = sum(sin(nx)/n; n; 1; c)</code> 并用滑块调整 c。单独定义 <code>a_n = 1/n</code> 后，可在对 n 求和时引用 <code>a_n</code>。参见“<b>级数与逼近</b> → <b>傅里叶级数</b>”。单独一行输入 <code>a ≤ x ≤ b</code> 可突出显示区间。</p>
+<p>按 <b>≈</b> 插入 <code>approx(f; a; b)</code>。定义 <code>f = sin(x)</code> 和 <code>p = approx(f; -pi; pi)</code>，在公式下方选择方法。均方根误差在 257 个等距节点上计算。节点之间的误差可能不同。区间外的逼近值未定义。</p>
+<p>在二维或普通三维模式下使用一元函数。端点可以是数字或参数。所有节点（含两端）的函数值必须有限。</p>
+<p>“<b>多项式 · 最小二乘法</b>”使偏差平方和最小。傅里叶级数以区间长度为周期。[−π, π] 上的正弦函数只需一个基波。三次样条通过各节点，且两端的二阶导数为零。</p>
+<p>泰勒级数利用展开中心处的各阶导数构造多项式。帕德逼近用两个多项式的比匹配同一级数。请选择分子和分母的次数，并留意极点。展开中心留空时取区间中点。</p>
+<h3>积分</h3>
+<p>按 <b>∫</b> 插入积分。<code>int(y^2; 0; 1)</code> 的积分变量是 y。也可以在积分限前指定变量，如 <code>int(x*y; y; 0; 1)</code> 或 <code>int(t^2; t; 0; x)</code>。</p>
+<p>无穷积分限可用 <code>-inf</code>、<code>+inf</code> 或 ∞。<code>int(exp(-x); 0; inf)</code> 得 1，<code>int(exp(-x^2); -inf; +inf)</code> 得 √π。在 3D ℂ 中，这些积分沿实轴计算。</p>
+<p>在整个实轴上积分时，高斯–克龙罗德法分别计算两条半直线上的积分。得到数值结果并不能保证收敛，尤其是振荡函数。</p>
+<p>在 3D ℂ 中，<code>f(z) = int(t^(z-1)*exp(-t); t; 0; inf)</code> 在 Re(z) &gt; 0 时定义 Γ(z)。解析延拓可使用 <code>gamma(z)</code>。</p>
+<p>点击“<b>显示划分</b>”查看被积函数、节点和近似结果。可以平移或缩放。三维模式会打开平面图，在 3D ℂ 中可选 Re 或 Im。点击 × 返回。</p>
+<p>“<b>高斯–埃尔米特</b>”使用整条实轴，如 <code>int(exp(-x^2); -inf; inf)</code>。“<b>高斯–拉盖尔</b>”使用半直线，如 <code>int(x^2*exp(-x); 0; inf)</code>。请在表达式中包含权函数。这两种方法在原坐标中显示 1 至 128 个节点。其他方法在无穷区间上显示换元后含权重的函数。</p>
+<p>在表达式下方选择方法。对于埃尔米特和拉盖尔求积，N 为节点数。对于其他等分方法，N 为子区间数。辛普森法要求 N 为偶数。高斯–克龙罗德法的容差 ε 默认为 <code>1e-11</code>。点击耗时可重新测量。绘图计时包括所有点及表达式的其余部分。</p>
+<h3>求导</h3>
+<p>按 <b>d/dx</b>。用 <code>diff(x^3)</code> 或 <code>f'(x)</code> 绘制导函数，用 <code>diff(x^3; 2)</code> 或 <code>f'(2)</code> 求某点的导数值。输入 <code>int</code>、<code>sum</code> 或 <code>diff</code> 时会突出显示当前参数。点击结果可仅选中数值。</p>
+<p>按 <b>dⁿ/dxⁿ</b>，将阶数改为 1 至 64 的整数或参数。<code>diffn(x^3; x; 2)</code> 绘制 6x，<code>diffn(x^3; x; 2; 3)</code> 得 18。<code>diffn(sin(x); 3)</code> 自动选择变量。已命名函数也支持 <code>f''(x)</code> 和 <code>f'''(2)</code>。</p>
+<p>每次积分和求导都独立地按 x、y、z 的顺序选择变量。三维模式下可试 <code>z = diff(sin(x)) + diff(cos(y^2))</code>。<code>diff(x*y^2; y)</code> 指定偏导变量，<code>diff(x*y^2; y; 3)</code> 还指定了求值点。</p>
+<p>在三维模式中定义 <code>z_1 = e^(-x^2-y^2)</code>。用 <code>z = diff(z_1; x) + diff(z_1; y)</code> 对偏导数求和，用 <code>z_1(0; 0)</code> 求原点处的值。隐藏曲面后仍可引用它。</p>
+<h3>微分方程</h3>
+<p>输入 <code>y'' + 3y' - yx + x^2 = 4</code>。设置 [a, b]、初始点，并为低于最高阶的每一阶指定一个条件。边值问题需指定端点处的函数值或导数值。支持 1 至 8 阶，最高阶导数须线性出现。</p>
+<p>拖动条件下方的滑块可修改数值或将整个表达式乘以一个系数。点击乘数恢复为 1。点击端点设置范围和步长。</p>
+<p>热传导方程可输入 <code>du/dt = 0.1d2u/dx2</code> 或 <code>diff(u; t) = 0.1diffn(u; x; 2)</code>。在 [−2, 2] 上设置初始分布 <code>cos(pi*x/4)</code>，两端取零。若初始分布也为零，二维解曲线与 X 轴重合。</p>
+<p>默认的兰纳赫平滑先用隐式欧拉法走四个半步以抑制振荡，再用克兰克–尼科尔森法。两种方法也可单独使用。三种方案都自动选择时间步长。</p>
+<p>平流方程可试 <code>df/dt = -2.5df/dx + x^5</code>，波动方程可试 <code>d2f/dt2 = d2f/dx2</code>。边界值可以是时间的函数。平流只需流入边界条件。时间用 t 或 y 表示，在二维模式下用滑块调节，在三维模式下由第二个坐标轴表示。</p>
+<p>光滑解可试“<b>伪谱法 · 切比雪夫</b>”。对于常微分方程边值问题，该方法同时处理两端。对于偏微分方程，可比较 x 方向 33 和 49 个节点的结果。间断点可能引发振荡，尤其在边界附近。</p>
+<p>打开“<b>微分方程</b> → <b>三维梁振动</b>”或输入 <code>d2u/dt2 = -4d4u/dx4</code>。若方程中关于 x 的最高阶导数为四阶，请在两端分别指定函数值及其对 x 的二阶导数值。两端的这些值均为零时，表示梁的两端为简支。可在 [−2, 2] 上试用 <code>cos(pi*x/4)</code> 和 T = 4。</p>
+<h3>编辑与保存</h3>
+<p>拖动左侧的六个点移动整行，或点击后选择方向。在输入框内可用 <kbd>Alt + ↑</kbd> 和 <kbd>Alt + ↓</kbd>。</p>
+<p>点击彩色圆点显示或隐藏图形。在 ••• 中选择颜色、粗细和线型。彩虹圆点可打开颜色选择器。三维曲面和网格的透明度可从 0%（不透明）调至 100%（不可见）。</p>
+<p>浏览器会保存更改。通过“<b>打开与导出</b>”打开或保存 JSON 项目。点击顶部的语言代码切换语言。语言选择与图形分开保存。</p>

@@ -58,7 +58,7 @@ export function equationInfo(text, names) {
   }
   if (!symbol) return;
   if (pde && (symbol === 't' || symbol === timeAxis || order > 2 || ![0,1,2,4].includes(space)))
-    throw Error(tr('diff.signature')+timeAxis+tr('diff.orders')+timeAxis);
+    throw Error(tr('diff.signature').replaceAll('{t}',timeAxis));
   if (!pde && !(order >= 1 && order <= 8)) throw Error(tr('diff.odeOrder'));
   return { type: pde ? 'pde' : 'ode', symbol, order, space, timeAxis };
 }

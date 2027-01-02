@@ -1,4 +1,4 @@
-import { tr } from '../i18n.mjs';
+import { language, tr } from '../i18n.mjs';
 import { mentionsVariable } from 'expression';
 
 // The native text field owns composition, copy/paste and selection. Draw its
@@ -150,7 +150,7 @@ function updateHint(input) {
     return;
   }
   const { name,args,index,example } = data;
-  const key = [name,args.length,index,example].join();
+  const key = [language,name,args.length,index,example].join();
   if (hint.dataset.key !== key) {
     hint.dataset.key = key;
     hint.replaceChildren();

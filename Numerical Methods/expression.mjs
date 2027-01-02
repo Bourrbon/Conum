@@ -1,4 +1,4 @@
-import { tr } from '../i18n.mjs';
+import { hasMessage, tr } from '../i18n.mjs';
 import { linearCalls, linearOperation, matrix } from './linear.mjs';
 import { equationInfo, leibniz, leibnizNode, settingsFor, solveEquation, stateOp } from './differential.mjs';
 
@@ -30,9 +30,10 @@ const variadic = { min: 52, max: 53, avg: 54, geom_mean: 55 };
 export const isVariadic = token => Object.hasOwn(variadic, token);
 export const isBuiltin = token => Object.hasOwn(complexFunctions, token) || isVariadic(token) || linearCalls.includes(token) || token === 'approx';
 const polynomial = 56;
+const degreeLabel = () => hasMessage('expr.degree') ? 'expr.degree' : 'key.power';
 export const approximationMethods = {
-  leastSquares: { op: polynomial, name: 'expr.leastSquares', label: 'key.power', degree: 3, min: 0, max: 16 },
-  taylor: { op: 57, name: 'expr.taylor', label: 'key.power', degree: 5, min: 0, max: 32, centered: true },
+  leastSquares: { op: polynomial, name: 'expr.leastSquares', get label() { return degreeLabel(); }, degree: 3, min: 0, max: 16 },
+  taylor: { op: 57, name: 'expr.taylor', get label() { return degreeLabel(); }, degree: 5, min: 0, max: 32, centered: true },
   fourier: { op: 58, name: 'example.fourier', label: 'expr.harmonics', degree: 5, min: 0, max: 32 },
   spline: { op: 59, name: 'expr.spline', label: 'expr.segments', degree: 8, min: 1, max: 32 },
   pade: { op: 60, name: 'expr.pade', label: 'expr.numerator', degree: 4, min: 0, max: 8, centered: true },

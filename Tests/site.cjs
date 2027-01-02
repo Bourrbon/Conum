@@ -43,6 +43,12 @@ async function check(browser, locale, expected) {
   await page.goto(address());
   await page.waitForSelector('.row');
   assert.equal(await page.getAttribute('html','lang'), expected);
+  const messages = JSON.parse(readFileSync(resolve(root, 'locales', expected, 'messages.json'), 'utf8'));
+  assert.equal(await page.title(), messages['ui.newGraph'] + ' — Conum');
+  assert.equal(await page.inputValue('#language-picker'), expected);
+  assert.equal(await page.textContent('#language-picker option:checked'), messages.nativeName);
+  assert.equal(await page.getAttribute('#language-picker option:checked', 'lang'), expected);
+  assert.equal(await page.getAttribute('#language-picker', 'aria-label'), messages['ui.language']);
   assert.deepEqual(catalogs(), ['locales/' + expected + '/messages.json']);
   assert.equal(files.filter(path => path.endsWith('.wasm')).length, 1);
   assert.ok(!files.some(path => /offline|guide|space\.js|surfaces\.js|examples\.js|matrix\.js/.test(path)));
@@ -56,12 +62,33 @@ async function check(browser, locale, expected) {
   await page.waitForSelector('#guide-content[lang="' + other + '"] p');
   await page.click('#close');
   await switchTo(page,expected);
+  await page.click('#help');
+  await page.waitForSelector('#guide-content[lang="' + expected + '"] p');
+  const guide = readFileSync(resolve(root, 'locales', expected, 'guide.html'), 'utf8');
+  const expectedText = await page.evaluate(html => new DOMParser().parseFromString(html, 'text/html').body.textContent, guide);
+  assert.equal((await page.textContent('#guide-content')).trim(), expectedText.trim());
+  await page.click('#close');
+  // Reopen the same argument after switching languages to exercise the hint cache.
+  const field = page.locator('.rhs input').first();
+  await field.fill('diff(u; t) = -diffn(u; x; 4)');
+  async function checkHint(catalog) {
+    await field.press('End');
+    await field.press('ArrowLeft');
+    const hint = page.locator('#argument-hint .argument');
+    await hint.waitFor({state:'visible'});
+    assert.ok((await hint.innerText()).endsWith(catalog['hint.equationOrder']));
+    assert.equal(await page.getAttribute('.conditions [name=left]', 'aria-label'),
+      catalog['eq.left'].replace('{t}', 't'));
+  }
+  await checkHint(messages);
   await switchTo(page,other);
+  await checkHint(JSON.parse(readFileSync(resolve(root, 'locales', other, 'messages.json'), 'utf8')));
   await page.click('#help');
   await page.waitForSelector('#guide-content p');
   await page.click('#close');
   assert.deepEqual(catalogs(), ['locales/' + expected + '/messages.json',
-    'locales/' + other + '/messages.json', 'locales/' + other + '/guide.html']);
+    'locales/' + other + '/messages.json', 'locales/' + other + '/guide.html',
+    'locales/' + expected + '/guide.html']);
   await page.click('#document');
   await page.click('[aria-controls="graphs"]');
   await page.click('#waves');
@@ -118,8 +145,12 @@ async function checkRecovery(browser) {
   try {
     const codes = readdirSync(resolve(__dirname,'../locales'), { withFileTypes: true })
       .filter(entry => entry.isDirectory()).map(entry => entry.name);
-    for (const code of codes) await check(browser, code, code);
-    if (!codes.includes('de')) await check(browser, 'de-DE', 'en');
+    const variants = {
+      de:'de-AT', pl:'pl-PL', it:'it-IT', ja:'ja-JP', zh:'zh-Hans-CN', es:'es-MX', fi:'fi-FI', fr:'fr-CA'
+    };
+    for (const code of Object.keys(variants)) assert.ok(codes.includes(code), code);
+    for (const code of codes) await check(browser, variants[code] ?? code, code);
+    await check(browser, 'und', 'en');
     await checkRecovery(browser);
   } finally { await browser.close(); }
 })().catch(err => { console.error(err); process.exitCode = 1; }).finally(() => server.close());

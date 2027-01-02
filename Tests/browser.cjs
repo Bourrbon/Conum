@@ -924,6 +924,62 @@ async function checkPanelWidth(page) {
   assert.equal(await page.evaluate(() => localStorage.getItem('conum.panelWidth')), null);
 }
 
+async function checkIntersections(page) {
+  await page.click('.brand');
+  const field = i => page.locator('.rhs input').nth(i);
+  await field(0).fill('y=x');
+  await page.click('#add');
+  await field(1).fill('y=2-x');
+  await page.click('#settings');
+  await page.uncheck('[data-setting="axes"]');
+  await page.keyboard.press('Escape');
+  const box = await page.locator('#plot').boundingBox();
+  const scale = Math.min(box.width/15,box.height/10.5);
+  const x = box.width/2+scale, y = box.height/2-scale;
+  const probe = async (x,y,text) => {
+    await page.mouse.move(box.x+x+4,box.y+y-2);
+    await page.waitForSelector('#probe output');
+    assert.equal(await page.textContent('#probe output'),text);
+  };
+  const pixel = async (x,y) => page.locator('#labels').evaluate(async (canvas,[x,y]) => {
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return canvas.getContext('2d').getImageData(x,y,1,1).data[3];
+  },[x,y]);
+  const checkPNG = async (x,y) => {
+    const png = PNG.sync.read(readFileSync(await download(page,'#png')));
+    const pos = (Math.floor(y*2)*png.width+Math.floor(x*2))*4;
+    const color = await page.locator('#labels').evaluate((canvas,[x,y]) =>
+      [...canvas.getContext('2d').getImageData(x,y,1,1).data],[x,y]);
+    assert.deepEqual([...png.data.slice(pos,pos+4)],color);
+  };
+  assert.equal(await pixel(x,y),255);
+  await probe(x,y,'(1, 1)');
+  await checkPNG(x,y);
+  await page.locator('.color').nth(1).click();
+  assert.equal(await pixel(x,y),0);
+  await page.locator('.color').nth(1).click();
+  await page.click('[data-mode="3d"]');
+  await field(0).fill('z=0');
+  await field(1).fill('z=-x^2-y^2');
+  await pixel(0,0);
+  await page.waitForSelector('#labels:visible');
+  const center = async () => page.locator('#labels').evaluate(canvas => {
+    const data = canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data;
+    const pixels = [];
+    for (let i=3; i<data.length; i+=4) if (data[i]>200) pixels.push((i-3)/4);
+    return [pixels.length,pixels.reduce((sum,n) => sum+Math.floor(n/canvas.width),0)/pixels.length+.5];
+  });
+  const [size,cy] = await center();
+  assert.ok(size>50 && size<110,'contact area '+size);
+  await probe(box.width/2,cy,'(0, 0, 0)');
+  await checkPNG(box.width/2,cy);
+  await field(1).fill('z=x^2+y^2-4');
+  await pixel(0,0);
+  assert.ok((await center())[0]>500);
+  await page.locator('.color').first().click();
+  await page.waitForSelector('#labels:visible',{state:'hidden'});
+}
+
 async function checkDrawing(page, fallback = false) {
   if (!fallback && await page.evaluate(async () => !!(await navigator.gpu?.requestAdapter()))) {
     await page.waitForSelector('#curves canvas:nth-child(2)');
@@ -2153,6 +2209,7 @@ const groups = {
     onPage(checkDrawing,checkTheme,checkAntialiasing,checkLineStyles),
   ],
   complex: bothRenderers(checkComplex),
+  intersections: bothRenderers(checkIntersections),
   space: bothRenderers(checkSpace),
   axes: bothRenderers(checkAxes),
   transparency: bothRenderers(checkTransparency),
