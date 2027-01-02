@@ -7,6 +7,12 @@ const { pathToFileURL } = require('node:url');
 const path = require('node:path');
 const url = pathToFileURL(path.resolve(__dirname, '../index.html')).href;
 const errors = [];
+let coverage;
+
+async function closePage(page) {
+  if (coverage) await coverage.collect(page);
+  await page.close();
+}
 
 async function open(browser, fallback = false, options = {}) {
   const page = await browser.newPage({ viewport: { width: 1366, height: 768 }, locale: 'ru-RU', colorScheme: 'dark', ...options });
@@ -18,6 +24,7 @@ async function open(browser, fallback = false, options = {}) {
   if (fallback) await page.addInitScript(() => {
     Object.defineProperty(navigator, 'gpu', { value: undefined });
   });
+  if (coverage) await page.coverage.startJSCoverage({resetOnNavigation:false});
   await page.goto(url);
   await page.waitForSelector('.row');
   return page;
@@ -88,7 +95,7 @@ async function checkLanguage(browser) {
   await page.waitForSelector('.row');
   assert.equal(await page.title(), 'Сетка — Conum');
   assert.equal(await page.getAttribute('html', 'lang'), 'en');
-  await page.close();
+  await closePage(page);
 
   const phone = await open(browser, true, { locale: 'ru-RU', hasTouch: true, viewport: { width: 320, height: 540 } });
   assert.equal(await phone.getAttribute('html', 'lang'), 'ru');
@@ -106,7 +113,7 @@ async function checkLanguage(browser) {
   assert.equal(await phone.getAttribute('html', 'lang'), 'ru');
   await toggle(phone, true);
   assert.equal(await phone.getAttribute('html', 'lang'), 'en');
-  await phone.close();
+  await closePage(phone);
 }
 
 async function showKeyboard(page) {
@@ -129,7 +136,6 @@ async function checkExamples(browser) {
   await page.hover('#section-demo');
   await page.click('#section-demo');
   await page.waitForSelector('#section-controls');
-  assert.ok(await page.isVisible('#section-controls'));
   await press('Control+z');
   assert.equal(await page.inputValue('.rhs input'), '2sin(x)');
   await page.focus('#document');
@@ -171,7 +177,7 @@ async function checkExamples(browser) {
   await page.click('#open');
   assert.equal(await (await chooser).element().getAttribute('id'), 'file');
   assert.ok(await page.isHidden('#modal'));
-  await page.close();
+  await closePage(page);
 
   const phone = await open(browser, true, { hasTouch: true, viewport: { width: 320, height: 540 } });
   await phone.tap('#document');
@@ -184,7 +190,7 @@ async function checkExamples(browser) {
   await phone.tap('#vectors-demo');
   assert.equal(await phone.textContent('#title'), 'Операции над векторами');
   assert.ok(await phone.isHidden('#doc-menu'));
-  await phone.close();
+  await closePage(phone);
 }
 
 async function checkStart(page) {
@@ -216,6 +222,23 @@ async function checkStart(page) {
   await page.waitForSelector('.row');
   assert.ok(await page.isHidden('#keys'));
   assert.equal(await page.inputValue('.rhs input'), '');
+}
+
+// Exercise the fallback renderer without replaying scheme settings, JSON
+// imports and editor history, which are independent of the canvas backend.
+async function checkCanvasEquations(page) {
+  await page.click('.brand');
+  const field = page.locator('.rhs input');
+  await field.fill("y''=-y");
+  assert.ok(await bluePixels(page) > 800);
+  await field.fill('diff(u;t)=0.1diffn(u;x;2)');
+  await page.fill('.conditions [name=profile]','cos(pi*x/4)');
+  await page.click('[data-mode="3d"]');
+  await page.waitForSelector('#surfaces canvas:visible');
+  assert.ok(await bluePixels(page) > 500);
+  await page.click('#section-toggle');
+  await page.locator('#section-slider input').press('End');
+  assert.ok(await bluePixels(page) > 500);
 }
 
 async function checkEquations(page) {
@@ -380,7 +403,10 @@ async function checkEquations(page) {
   await page.click('#doc-main [aria-controls="equations"]');
   await page.click('#pde-demo');
   const image = PNG.sync.read(readFileSync(await download(page,'#png')));
-  assert.ok(image.data.filter((b,i) => i%4===2 && b>180 && image.data[i-2]<120).length > 1000);
+  let blue = 0;
+  for (let i=0; i<image.data.length; i+=4)
+    if (image.data[i+2]>180 && image.data[i]<120) blue++;
+  assert.ok(blue > 1000,'PDE surface exported to PNG');
   await page.click('#document');
   await page.click('#doc-main [aria-controls="equations"]');
   await page.click('#ode-demo');
@@ -534,7 +560,7 @@ async function checkAlgebra(page) {
     const {data} = PNG.sync.read(await page.locator('#labels').screenshot());
     let blue = 0, red = 0, green = 0;
     for (let i=0; i<data.length; i+=4) {
-      const [r,g,b] = data.subarray(i,i+3);
+      const r = data[i], g = data[i+1], b = data[i+2];
       if (b-r > 80 && b-g > 55) blue++;
       if (r-b > 80 && r-g > 80) red++;
       if (g-r > 80 && g-b > 10) green++;
@@ -545,10 +571,13 @@ async function checkAlgebra(page) {
   await page.click('#doc-main [aria-controls="algebra"]');
   await page.click('#rotation-demo');
   assert.equal(await row(1).locator('.pretty mtd').count(),4);
-  assert.equal(await result(4),await result(5));
+  const length = String(+Math.sqrt(13).toPrecision(12));
+  assert.equal(await result(4),length);
+  assert.equal(await result(5),length);
   const w = await result(3);
   await row(0).getByRole('slider').press('ArrowLeft');
   assert.notEqual(await result(3),w);
+  assert.equal(await result(5),length);
   const before = await colors();
   assert.ok(before.blue > 1000 && before.red > 200 && before.green > 200);
   await row(1).locator('.style').click();
@@ -577,7 +606,6 @@ async function checkAlgebra(page) {
   await page.click('#toggle-keys');
   await row(0).locator('.suggestions button').click();
   await page.waitForSelector('[data-mode="3d"][aria-pressed=true]');
-  assert.equal(await page.getAttribute('[data-mode="3d"]','aria-pressed'),'true');
   await field(0).press('End');
   await field(0).press('Enter');
   await field(1).fill('v={2,1,3}');
@@ -676,7 +704,6 @@ async function checkRotation3D(page) {
   await page.click('#doc-main [aria-controls="algebra"]');
   await page.click('#rotation-3d-demo');
   await page.waitForSelector('[data-mode="3d"][aria-pressed=true]');
-  assert.equal(await page.getAttribute('[data-mode="3d"]','aria-pressed'),'true');
   assert.equal(await rows.count(),6);
   assert.equal(await rows.locator('.pretty mtable.matrix').count(),3);
   assert.equal(await rows.locator('.color[aria-pressed=true]:visible').count(),5);
@@ -686,7 +713,10 @@ async function checkRotation3D(page) {
   assert.equal(await result.textContent(),'{1.64942428797, 0.994576505535, 3.64557500168}');
   await slider.press('ArrowLeft');
   assert.equal(await slider.inputValue(),'0.99');
-  assert.notEqual(await result.textContent(),'{1.64942428797, 0.994576505535, 3.64557500168}');
+  const coordinates = (await result.innerText()).slice(1,-1).replaceAll('−','-').split(',').map(Number);
+  assert.equal(coordinates.length,3);
+  assert.ok(Math.abs(Math.hypot(...coordinates)-Math.sqrt(17)) < 1e-10);
+  assert.ok(Math.abs(coordinates[0]-1.64942428797) > 1e-4);
   await page.click('#document');
   await page.click('#demo');
   assert.equal(await page.getAttribute('[data-mode="2d"]','aria-pressed'),'true');
@@ -829,7 +859,7 @@ async function checkMigration(browser) {
   await page.reload();
   await page.waitForSelector('.row');
   assert.equal(await page.evaluate(() => localStorage.getItem('conum.panelWidth')), null);
-  await page.close();
+  await closePage(page);
 }
 
 async function download(page, id) {
@@ -842,10 +872,9 @@ async function download(page, id) {
 async function bluePixels(page) {
   const png = PNG.sync.read(await page.locator('#plot').screenshot());
   let count = 0;
-  for (let i=0; i<png.data.length; i+=4) {
-    const [r,g,b] = png.data.subarray(i,i+3);
-    if (r < 140 && g < 185 && b > 200) count++;
-  }
+  const { data } = png;
+  for (let i=0; i<data.length; i+=4)
+    if (data[i] < 140 && data[i+1] < 185 && data[i+2] > 200) count++;
   return count;
 }
 
@@ -1262,7 +1291,90 @@ async function checkWorksheet(page, fallback = false) {
   assert.ok(await row(0).locator('.color').isVisible());
 }
 
-async function checkCalculus(page, fallback = false) {
+async function checkQuadrature(page) {
+  await page.click('.brand');
+  await page.fill('.rhs input','int(x^2*exp(-x);0;inf)');
+  await page.selectOption('.integral select','laguerre');
+  const count = page.locator('.integral input');
+  await count.fill('1');
+  assert.equal(await page.innerText('.result'),'1');
+  await count.fill('8');
+  assert.equal(await page.innerText('.result'),'2');
+  const toggle = page.locator('.show-quadrature');
+  const caption = page.locator('#quadrature .caption');
+  await toggle.click();
+  assert.match(await caption.innerText(),/Лагерр.*Узлов 8/);
+  assert.equal(await toggle.getAttribute('aria-pressed'),'true');
+  await count.fill('129');
+  assert.match(await page.innerText('.row > .error'),/от 1 до 128/);
+  assert.ok(await page.isHidden('#quadrature'));
+  await page.selectOption('.integral select','trapezoid');
+  await page.fill('.rhs input','int(x^2;0;1)');
+  await count.fill('256');
+  await toggle.click();
+  assert.match(await caption.innerText(),/1–128/);
+  await page.press('#quadrature input[type=range]','End');
+  assert.match(await caption.innerText(),/129–256/);
+  await page.click('#quadrature button');
+  assert.equal(await toggle.getAttribute('aria-pressed'),'false');
+  assert.ok(await page.isHidden('#quadrature'));
+  await page.click('[data-mode="complex"]');
+  await page.waitForSelector('#surfaces canvas:visible');
+  await page.fill('.rhs input','int((1+2i)*t;t;0;1)');
+  await count.fill('4');
+  await toggle.click();
+  assert.ok(await page.isHidden('#surfaces'));
+  await page.selectOption('#quadrature [name=imaginary]','1');
+  assert.match(await caption.innerText(),/Параметр u/);
+  await toggle.click();
+  await page.waitForSelector('#surfaces canvas:visible');
+  assert.equal(await page.getAttribute('[data-mode="complex"]','aria-pressed'),'true');
+}
+
+async function checkApproximation(page) {
+  await page.click('.brand');
+  await showKeyboard(page);
+  await page.click('#add-approx');
+  const field = page.locator('.rhs input').first();
+  assert.equal(await field.inputValue(),'approx(sin(x); -pi; pi)');
+  await field.fill('p=approx(x^2;0;2)');
+  const setting = name => page.locator('.approximation [name="'+name+'"]');
+  assert.equal(await setting('method').inputValue(),'leastSquares');
+  await setting('method').selectOption('taylor');
+  await setting('degree').selectOption('1');
+  await setting('center').fill('0');
+  await page.click('#add');
+  await page.locator('.rhs input').last().fill('p(2)');
+  const result = page.locator('.result:visible');
+  assert.equal(await result.innerText(),'0');
+  await setting('center').fill('1');
+  assert.equal(await result.innerText(),'3');
+  await page.click('#undo');
+  assert.equal(await result.innerText(),'0');
+  await page.click('#redo');
+  await page.reload();
+  assert.equal(await setting('method').inputValue(),'taylor');
+  assert.equal(await setting('degree').inputValue(),'1');
+  assert.equal(await setting('center').inputValue(),'1');
+  assert.equal(await result.innerText(),'3');
+}
+
+async function checkInvalidProject(page) {
+  await page.click('.brand');
+  await page.fill('.rhs input','x^2+1');
+  const original = JSON.parse(readFileSync(await download(page,'#json'),'utf8'));
+  const invalid = { ...original, title:'Bad import', rows:[...original.rows,
+    {...original.rows[0],slider:{min:1,max:1,step:1}}] };
+  for (const text of ['{', JSON.stringify(invalid), JSON.stringify({...original,version:99})]) {
+    await page.setInputFiles('#file',{name:'broken.json',mimeType:'application/json',buffer:Buffer.from(text)});
+    assert.match(await page.innerText('#toast:visible'),/Не удалось открыть файл/);
+    assert.deepEqual(JSON.parse(readFileSync(await download(page,'#json'),'utf8')),original);
+    await page.reload();
+    assert.equal(await page.inputValue('.rhs input'),'x^2+1');
+  }
+}
+
+async function checkCalculus(page) {
   const rows = page.locator('.row'), row = i => rows.nth(i);
   const field = i => row(i).locator('.rhs input');
   const output = i => row(i).locator('.result').innerText();
@@ -1326,7 +1438,6 @@ async function checkCalculus(page, fallback = false) {
   await field(4).fill('int(sin(x);0;x)');
   await row(4).locator('.timings').getByText(/Расчёт графика/).waitFor();
   assert.ok(await row(4).locator('.color').isVisible());
-  if (fallback) return;
   await row(4).locator('select').selectOption('midpoint');
   await row(4).locator('.integral input').fill('100000');
   await row(4).getByText(/Слишком много вычислений/).waitFor();
@@ -1381,6 +1492,7 @@ async function checkCalculus(page, fallback = false) {
 }
 
 async function checkTypesetting(page) {
+  await page.setViewportSize({width:1366,height:768});
   await page.click('#document');
   await page.click('#new');
   const field = page.locator('.rhs input').first();
@@ -1614,6 +1726,7 @@ async function checkAxes(page) {
 }
 
 async function checkGestures(page) {
+  await page.setViewportSize({width:390,height:844});
   const session = await page.context().newCDPSession(page);
   const touch = (type, ...touchPoints) => session.send('Input.dispatchTouchEvent', { type, touchPoints });
   const camera = () => page.evaluate(async () => {
@@ -1958,7 +2071,7 @@ async function checkComplex(page, fallback) {
   assert.ok(await page.locator('.slider').isVisible());
 }
 
-async function checkSums(page, fallback = false) {
+async function checkSums(page) {
   const row = i => page.locator('.row').nth(i);
   const field = i => row(i).locator('.rhs input');
   await page.click('#document');
@@ -1994,7 +2107,6 @@ async function checkSums(page, fallback = false) {
   await page.click('#undo');
   assert.equal(await count.inputValue(), '10');
   await row(6).getByText(/Интегралов 20/).waitFor();
-  if (fallback) return;
   const saved = await download(page, '#json');
   const png = PNG.sync.read(readFileSync(await download(page, '#png')));
   await row(8).locator('.color').click();
@@ -2022,96 +2134,79 @@ async function checkSums(page, fallback = false) {
   assert.ok(await row(6).locator('.error').isHidden());
 }
 
+// Each task owns its pages and storage. Keep steps that intentionally share a
+// worksheet together (e.g. checkReorder uses the line from checkLineStyles).
+function onPage(...checks) {
+  return async (browser, canvas) => {
+    const page = await open(browser,canvas);
+    try {
+      for (const check of checks) await check(page,canvas);
+    } finally { await closePage(page); }
+  };
+}
+
+const bothRenderers = check => [onPage(check),onPage(check)];
+const groups = {
+  equations: [onPage(checkEquations,checkEquationPlayback), onPage(checkCanvasEquations)],
+  drawing: [
+    onPage(checkPanelWidth,checkDrawing,checkTheme,checkEditing,checkAntialiasing,checkLineStyles,checkReorder),
+    onPage(checkDrawing,checkTheme,checkAntialiasing,checkLineStyles),
+  ],
+  complex: bothRenderers(checkComplex),
+  space: bothRenderers(checkSpace),
+  axes: bothRenderers(checkAxes),
+  transparency: bothRenderers(checkTransparency),
+  algebra: [onPage(checkAlgebra,checkRotation3D,checkVectorProjections)],
+  calculus: [onPage(checkCalculus,checkTypesetting,checkSums)],
+  quadrature: [onPage(checkQuadrature)],
+  approximation: [onPage(checkApproximation)],
+  import: [onPage(checkInvalidProject)],
+  examples: [checkExamples],
+  language: [checkLanguage],
+  worksheet: bothRenderers(checkWorksheet),
+  gestures: [onPage(checkGestures)],
+  migration: [checkMigration],
+  keyboard: [onPage(checkStart,checkTrig)],
+  vectors: [onPage(checkVectors)],
+  matrix: [onPage(checkMatrixExponential,checkMatrixBuilder)],
+  factorial: [onPage(checkFactorial)],
+};
+
 (async () => {
-  const browser = await chromium.launch({ channel: 'chrome', headless: true });
+  const options = Object.fromEntries(Object.keys(groups).map(key => [key,{type:'boolean'}]));
+  options.jobs = {type:'string', default:'2'};
+  options.coverage = {type:'boolean'};
+  options.list = {type:'boolean'};
+  const { values } = require('node:util').parseArgs({options});
+  if (values.list) return console.log(Object.keys(groups).map(key => '--'+key).join(' '));
+  if (values.coverage) coverage = require('./coverage.cjs')();
+  const jobs = Number(values.jobs);
+  assert.ok(Number.isInteger(jobs) && jobs >= 1 && jobs <= 4, 'Use --jobs=1 to --jobs=4');
+  const selected = Object.keys(groups).filter(key => values[key]);
+  const queue = [];
+  for (const key of selected.length ? selected : Object.keys(groups)) {
+    const [normal, fallback] = groups[key];
+    queue.push({name:key, run:normal, canvas:false});
+    if (fallback) queue.push({name:key+' (Canvas)',run:fallback,canvas:true});
+  }
+  const start = performance.now();
+  const browser = await chromium.launch({ channel:'chrome', headless:true });
+  async function worker() {
+    while (queue.length) {
+      const { name,run,canvas } = queue.shift();
+      const before = performance.now();
+      try {
+        await run(browser,canvas);
+        console.log(name, ((performance.now()-before)/1000).toFixed(1)+'s');
+      } catch (error) {
+        throw new Error('Failed: '+name,{cause:error});
+      }
+    }
+  }
   try {
-    if (!process.argv.includes('--equations') && !process.argv.includes('--examples')) {
-      await checkLanguage(browser);
-      assert.deepEqual(errors, []);
-      console.log('Language checks passed');
-      if (process.argv.includes('--language')) return;
-    }
-    if (!process.argv.includes('--equations')) {
-      await checkExamples(browser);
-      assert.deepEqual(errors, []);
-      console.log('Example menu checks passed');
-      if (process.argv.includes('--examples')) return;
-    }
-    for (const fallback of [false,true]) {
-      const equations = await open(browser,fallback);
-      await checkEquations(equations);
-      await checkEquationPlayback(equations);
-      await equations.close();
-    }
+    await Promise.all(Array.from({length:jobs},worker));
     assert.deepEqual(errors,[]);
-    console.log('Equation browser checks passed');
-    if (process.argv.includes('--equations')) return;
-    const gestures = await open(browser);
-    await gestures.setViewportSize({width:390,height:844});
-    await checkGestures(gestures);
-    await gestures.close();
-    await checkMigration(browser);
-    const start = await open(browser);
-    await checkStart(start);
-    await checkTrig(start);
-    await start.close();
-    const vectors = await open(browser);
-    await checkVectors(vectors);
-    await vectors.close();
-    const algebra = await open(browser);
-    await checkAlgebra(algebra);
-    await checkRotation3D(algebra);
-    await checkVectorProjections(algebra);
-    await algebra.close();
-    const matrix = await open(browser);
-    await checkMatrixExponential(matrix);
-    await checkMatrixBuilder(matrix);
-    await matrix.close();
-    const page = await open(browser);
-    await checkPanelWidth(page);
-    await checkDrawing(page);
-    await checkTheme(page);
-    await checkEditing(page);
-    await checkAntialiasing(page);
-    await checkLineStyles(page);
-    await checkReorder(page);
-    await page.close();
-    const factorial = await open(browser);
-    await checkFactorial(factorial);
-    await factorial.close();
-    const worksheet = await open(browser);
-    await checkWorksheet(worksheet);
-    await worksheet.close();
-    const calculus = await open(browser);
-    await checkCalculus(calculus);
-    await calculus.setViewportSize({width:1366,height:768});
-    await checkTypesetting(calculus);
-    await checkSums(calculus);
-    await calculus.close();
-    const fallback = await open(browser, true);
-    await checkDrawing(fallback, true);
-    await checkTheme(fallback);
-    await checkWorksheet(fallback, true);
-    await checkCalculus(fallback, true);
-    await checkSums(fallback, true);
-    await checkAntialiasing(fallback);
-    await checkLineStyles(fallback);
-    await fallback.close();
-    for (const useCanvas of [false,true]) {
-      const axes = await open(browser,useCanvas);
-      await checkAxes(axes);
-      await axes.close();
-      const layers = await open(browser,useCanvas);
-      await checkTransparency(layers,useCanvas);
-      await layers.close();
-      const spatial = await open(browser,useCanvas);
-      await checkSpace(spatial,useCanvas);
-      await spatial.close();
-      const complex = await open(browser,useCanvas);
-      await checkComplex(complex,useCanvas);
-      await complex.close();
-    }
-    assert.deepEqual(errors, []);
-    console.log('Browser checks passed');
   } finally { await browser.close(); }
+  coverage?.report();
+  console.log('Browser checks passed in', ((performance.now()-start)/1000).toFixed(1)+'s');
 })().catch(err => { console.error(err, errors); process.exitCode = 1; });

@@ -266,6 +266,7 @@ test('matrix arithmetic, inverse, determinant, rank, transpose and linear system
   assert.deepEqual(product.data,[[14,28],[28,56]]);
   const [v,square,area] = spatial('solve(A,A*b)','2*A-A+A^0','det(A)',
     'A={{1,2,0},{2,1,1},{0,3,2}}','b={1,2,3}');
+  assert.equal(v.data.length,3);
   v.data.forEach((x,i) => near(x,i+1));
   assert.deepEqual(square.data,[[2,2,0],[2,2,1],[0,3,3]]);
   near(area.value,-9);
@@ -280,6 +281,7 @@ test('matrix exponential and positive scalar powers compose with ordinary algebr
   assert.deepEqual(exp.data,power.data);
   near(rotated.data[0],-2);
   near(rotated.data[1],3);
+  assert.deepEqual(inverse.data.map(row => row.length),[2,2]);
   inverse.data.forEach((row,i) => row.forEach((v,j) => near(v,Number(i===j))));
   assert.deepEqual(square.data,[[-1,0],[0,-1]]);
   near(jordan.data[0][0],2);
@@ -508,6 +510,11 @@ test('complex trig inverses and derivatives compose on both sides of the cuts', 
     }
   }
   for (const [source, re, im] of [
+    ['asin(1e200)',Math.PI/2,Math.acosh(1e200)],
+    ['asin(-2)',-Math.PI/2,Math.acosh(2)],
+    ['asin(2-1e-14i)',Math.PI/2,-Math.acosh(2)],
+    ['asinh(2i)',Math.acosh(2),Math.PI/2],
+    ['asinh(-1e-14+2i)',-Math.acosh(2),Math.PI/2],
     ['acosh(-2)',Math.acosh(2),Math.PI], ['acosh(0)',0,Math.PI/2],
     ['asinh(i)',0,Math.PI/2], ['atanh(i)',0,Math.PI/4], ['acot(-1)',3*Math.PI/4,0],
     ['atanh(2)',Math.atanh(.5),Math.PI/2], ['atanh(2-1e-12i)',Math.atanh(.5),-Math.PI/2],
@@ -829,6 +836,21 @@ test('surface quadrature distinguishes both limits, free axes and separate integ
   for (let k=0; k<p.length; k+=6) near(p[k+2]/2, p[k], 1e-6);
 });
 
+test('sections fix the requested axis and select the complex component before contouring', () => {
+  const [height,implicit] = spatial('z=x+2y','x+2y+3z=14');
+  near(kernel.evaluatePlane(height.code,{axis:0,fixed:1},false,2),5);
+  near(kernel.evaluatePlane(height.code,{axis:1,fixed:1},false,2),4);
+  near(kernel.evaluatePlane(height.code,{axis:2,fixed:5},false,1,2),0);
+  for (const [axis,fixed,u,v] of [[0,1,2,3],[1,2,1,3],[2,3,1,2]])
+    near(kernel.evaluatePlane(implicit.code,{axis,fixed},true,u,v),0);
+  const [square] = complex('f(z)=z^2');
+  // (2 + i)^2 = 3 + 4i
+  for (const [component,expected] of [[1,3],[2,4],[3,5],[4,Math.atan2(4,3)]]) {
+    near(kernel.evaluatePlane(square.code,{axis:1,fixed:1,component},false,2),expected);
+    near(kernel.evaluatePlane(square.code,{axis:2,fixed:expected,component},false,2,1),0);
+  }
+});
+
 test('indexed height fields, holes and poles, sphere accuracy and shared edges', () => {
   const mesh = source => {
     const row = spatial(source)[0];
@@ -841,26 +863,26 @@ test('indexed height fields, holes and poles, sphere accuracy and shared edges',
     near(p[k]+p[k+1], p[k+2], 1e-6);
     near(Math.hypot(p[k+3],p[k+4],p[k+5]), 1, 1e-6);
   }
-  for (const source of ['z=1/(x-.014)', 'z=sqrt(x)', 'z=1/x']) {
+  for (const [source,pole] of [['z=1/(x-.014)',.014], ['z=sqrt(x)',null], ['z=1/x',0]]) {
     const { indices, vertices } = mesh(source);
     assert.ok(indices.length);
     for (let i=0;i<indices.length;i+=3) {
       const xs=[0,1,2].map(j=>vertices[indices[i+j]*6]*5);
-      if (source.includes('sqrt')) assert.ok(Math.min(...xs)>=0);
-      else assert.ok(Math.min(...xs)>.014 || Math.max(...xs)<.014);
+      if (pole === null) assert.ok(Math.min(...xs)>=0);
+      else assert.ok(Math.min(...xs)>pole || Math.max(...xs)<pole,source);
     }
   }
   const { vertices, indices } = mesh('x^2+y^2+z^2=9');
   assert.ok(indices.length>3000);
-  const edges = new Set();
+  const edges = new Map();
   for (let i=0;i<indices.length;i++) {
     const a=indices[i], b=indices[i%3===2?i-2:i+1];
-    const key=Math.min(a,b)*65536+Math.max(a,b);
-    if (!edges.delete(key)) edges.add(key);
+    const key=Math.min(a,b)*(vertices.length/6)+Math.max(a,b);
+    edges.set(key,(edges.get(key) ?? 0)+1);
     assert.ok(6*a<vertices.length);
     near(5*Math.hypot(...vertices.subarray(6*a,6*a+3)), 3, .025);
   }
-  assert.equal(edges.size, 0, 'sphere is closed');
+  for (const count of edges.values()) assert.equal(count,2,'each sphere edge belongs to two triangles');
   assert.equal(mesh('z=20').indices.length, 0);
   assert.equal(mesh('x^2+y^2+z^2=-1').indices.length, 0);
   assert.throws(() => mesh('z=sum(k*x;k;1;100000)'), RangeError);
@@ -978,7 +1000,7 @@ test('bad sums, malformed index scopes and excessive work are isolated', () => {
   near(value('sum(n;n;1;4)'), 10);
 });
 
-test('all four integration rules, orientation, zero intervals and convergence order', () => {
+test('finite integration rules, orientation, zero intervals and convergence order', () => {
   for (const [method, expected] of [['midpoint', .3125], ['trapezoid', .375],
     ['simpson', 1/3], ['kronrod', 1/3]]) {
     near(integrate('int(x^2;0;1)', method, 2), expected);
@@ -994,7 +1016,72 @@ test('all four integration rules, orientation, zero intervals and convergence or
   }
 });
 
-test('infinite limits use separate rays, all four rules and signed orientation', () => {
+test('Gaussian rules integrate weighted moments on both rays and respect orientation', () => {
+  const whole = 'int(x^2*exp(-x^2);-inf;inf)';
+  const right = 'int(x^2*exp(-x);0;inf)';
+  // One node is exact only through degree one. This also detects a silent
+  // fallback to the default adaptive method.
+  near(integrate(whole,'hermite',1),0);
+  near(integrate(right,'laguerre',1),1);
+  for (const n of [2,8,128]) {
+    near(integrate(whole,'hermite',n),Math.sqrt(Math.PI)/2);
+    near(integrate('int(exp(-x^2);inf;-inf)','hermite',n),-Math.sqrt(Math.PI));
+    near(integrate(right,'laguerre',n),2);
+    near(integrate('int(exp(x-2);-inf;2)','laguerre',n),1);
+    near(integrate('int(exp(2-x);inf;2)','laguerre',n),-1);
+  }
+});
+
+test('Gaussian rules reject incompatible limits, invalid node counts and divergent tails', () => {
+  for (const [method,valid,wrong] of [
+    ['hermite','int(exp(-x^2);-inf;inf)','int(exp(-x^2);0;inf)'],
+    ['laguerre','int(exp(-x);0;inf)','int(exp(-x^2);-inf;inf)'],
+  ]) {
+    for (const n of [0,1.5,129]) assert.throws(() => integrate(valid,method,n), /узлов/);
+    for (const source of [wrong,'int(x;0;1)']) assert.throws(() => integrate(source,method,8), /квадратуры/);
+  }
+  assert.ok(Number.isNaN(integrate('int(1;-inf;inf)','hermite',8)));
+  assert.ok(Number.isNaN(integrate('int(1/x;1;inf)','laguerre',8)));
+});
+
+test('quadrature preview preserves node weights, pages of trapezoids and independent snapshots', () => {
+  const gaussian = compile('int(x^2*exp(-x);0;inf)',[{method:'laguerre',intervals:2}]);
+  const nodes = kernel.preview(gaussian,{});
+  assert.equal(nodes.count,2);
+  const code = compile('int(x^2;0;1)',[{method:'trapezoid',intervals:256}]);
+  const first = kernel.preview(code,{});
+  const last = kernel.preview(code,{offset:999});
+  assert.deepEqual([first.first,first.last,last.first,last.last,last.count],[0,128,128,256,256]);
+  near(first.coordinates.at(-1),.5);
+  near(last.coordinates[0],.5);
+  near(first.curve.at(-1),.25);
+  near(last.curve.at(-1),1);
+  assert.deepEqual([...last.pieces.slice(0,6)],[.5,129/256,.5,.25,129/256,(129/256)**2]);
+  let sum = 0;
+  for (let i=0; i<nodes.count; ++i) {
+    const [x,y,weight] = nodes.pieces.subarray(i*32+2,i*32+5);
+    near(x,2+(i ? 1 : -1)*Math.SQRT2);
+    near(y,x*x*Math.exp(-x));
+    assert.ok(weight > 0);
+    sum += weight*y;
+  }
+  near(sum,2);
+  assert.equal(kernel.preview(compile('x'),{}),undefined);
+});
+
+test('complex preview uses the chosen component of the integrand along the path', () => {
+  const [row] = solveRows(['int((1+2i)*t;t;0;1)'],kernel.evaluateComplex,
+    [{integrals:[{method:'trapezoid',intervals:4}]}],'complex');
+  assert.deepEqual(row.value,{re:.5,im:1});
+  for (const imaginary of [false,true]) {
+    const trace = kernel.preview(row.timings[0].code,{complex:true,imaginary});
+    assert.equal(trace.count,4);
+    near(trace.curve[128],imaginary ? 1 : .5);
+    near(trace.pieces[5],imaginary ? .5 : .25);
+  }
+});
+
+test('infinite limits use separate rays, four mapped rules and signed orientation', () => {
   for (const method of ['midpoint', 'trapezoid', 'simpson', 'kronrod']) {
     const tol = method === 'kronrod' ? 1e-10 : method === 'simpson' ? 1e-8 : 5e-5;
     for (const [source, expected] of [
@@ -1078,9 +1165,17 @@ test('timings survive unrelated edits and are invalidated by bounds, methods and
   assert.notStrictEqual(measure(2, 2, '2'), second);
 });
 
-test('nested derivatives use the higher-order evaluator', () => {
+test('higher derivatives cover nested calls, order limits, parameters and partial derivatives', () => {
   near(value('diff(diff(x))',2),0);
   near(value('diff(diff(x^3))',2),12);
+  near(value('diffn(exp(x);x;64;0)'),1);
+  near(value('diffn(sin(x);x;63;0)'),-1);
+  for (const order of [0,-1,2.5,65])
+    assert.match(solve('diffn(x^2;x;'+order+';0)')[0].error,/Порядок производной/);
+  near(solve('diffn(x^4;x;n;2)','n=3')[0].value,48);
+  const [partial] = spatial('z=diffn(x*y^3;y;2)');
+  near(kernel.evaluate(partial.code,2,3),36);
+  assert.deepEqual(complex('diffn(z^4;z;2;1+i)')[0].value,{re:0,im:24});
 });
 
 test('first derivatives in wasm, including composition, powers, and undefined points', () => {
@@ -1308,6 +1403,28 @@ test('flat roots and sign-preserving powers keep their zero sets', () => {
       assert.equal(ends.size, 0, text);
     }
   }
+});
+
+test('axis hits distinguish tangencies and domain endpoints from poles and jumps', () => {
+  const v = { ...view, sx:60, sy:45 };
+  function hits(source, expected, implicit = false) {
+    const data = kernel.intercepts(compile(source),v,implicit);
+    assert.equal(data.length,4*expected.length,source);
+    for (const [x,y] of expected) {
+      const i = data.findIndex((px,i) => i%4 === 0 && Math.abs(px-v.ox-x*v.sx)<1e-7 &&
+        Math.abs(data[i+1]-v.oy+y*v.sy)<1e-7);
+      assert.ok(i >= 0,source+' at '+[x,y]);
+      near(data[i+2],x,1e-9);
+      near(data[i+3],y,1e-9);
+    }
+  }
+  hits('x',[[0,0]]);
+  hits('x^2+y^2=4',[[0,2],[0,-2],[2,0],[-2,0]],true);
+  hits('(x-1.23)^2',[[0,1.23**2],[1.23,0]]);
+  hits('sqrt(x-1.23)',[[1.23,0]]);
+  hits('1/(x-1.23)',[[0,-1/1.23]]);
+  hits('sign(x-1.23)',[[0,-1]]);
+  assert.deepEqual([...kernel.intercepts(compile('x^2'),{...v,logX:true,logY:true})],[v.ox,v.oy,1,1]);
 });
 
 test('each sampling pass starts with a fresh viewport and budget', () => {

@@ -22,6 +22,14 @@ const server = createServer((req, res) => {
   res.writeHead(404).end();
 });
 
+const address = () => 'http://127.0.0.1:' + server.address().port + '/Conum/';
+
+async function switchTo(page, code) {
+  if (await page.isVisible('#language-picker')) await page.selectOption('#language-picker', code);
+  else await page.click('#language');
+  await page.waitForSelector('html[lang="' + code + '"]');
+}
+
 async function check(browser, locale, expected) {
   const page = await browser.newPage({ locale });
   page.setDefaultTimeout(6000);
@@ -32,7 +40,7 @@ async function check(browser, locale, expected) {
     files.push(new URL(r.url()).pathname.slice('/Conum/'.length) || 'index.html');
   });
   const catalogs = () => files.filter(path => path.startsWith('locales/'));
-  await page.goto('http://127.0.0.1:' + server.address().port + '/Conum/');
+  await page.goto(address());
   await page.waitForSelector('.row');
   assert.equal(await page.getAttribute('html','lang'), expected);
   assert.deepEqual(catalogs(), ['locales/' + expected + '/messages.json']);
@@ -42,18 +50,13 @@ async function check(browser, locale, expected) {
   console.log(locale, bytes, 'bytes before compression in', files.length, 'responses');
 
   const other = expected === 'ru' ? 'en' : 'ru';
-  async function switchTo(code) {
-    if (await page.isVisible('#language-picker')) await page.selectOption('#language-picker', code);
-    else await page.click('#language');
-    await page.waitForSelector('html[lang="' + code + '"]');
-  }
-  await switchTo(other);
+  await switchTo(page,other);
   assert.equal(catalogs().at(-1), 'locales/' + other + '/messages.json');
   await page.click('#help');
   await page.waitForSelector('#guide-content[lang="' + other + '"] p');
   await page.click('#close');
-  await switchTo(expected);
-  await switchTo(other);
+  await switchTo(page,expected);
+  await switchTo(page,other);
   await page.click('#help');
   await page.waitForSelector('#guide-content p');
   await page.click('#close');
@@ -63,8 +66,48 @@ async function check(browser, locale, expected) {
   await page.click('[aria-controls="graphs"]');
   await page.click('#waves');
   await page.waitForSelector('[data-mode="3d"][aria-pressed=true]');
-  assert.ok(files.includes('modules/examples.js') && files.includes('modules/surfaces.js'));
+  for (const file of ['examples','space','surfaces'])
+    assert.equal(files.filter(path => path === 'modules/'+file+'.js').length,1,file);
+  assert.ok(!files.includes('modules/matrix.js'));
+  if (locale === 'ru') {
+    files.length = 0;
+    await page.reload();
+    await page.waitForSelector('#surfaces canvas:visible');
+    assert.equal(await page.getAttribute('html','lang'),other);
+    assert.deepEqual(catalogs(),['locales/'+other+'/messages.json']);
+    assert.ok(files.includes('modules/space.js') && files.includes('modules/surfaces.js'));
+    assert.ok(!files.some(path => /examples\.js|matrix\.js/.test(path)));
+    await page.click('#toggle-keys');
+    await page.click('#toggle-linear');
+    await page.click('#create-matrix');
+    await page.waitForSelector('#matrix-form');
+    assert.equal(files.filter(path => path === 'modules/matrix.js').length,1);
+  }
   assert.deepEqual(errors, []);
+  await page.close();
+}
+
+async function checkRecovery(browser) {
+  const page = await browser.newPage({locale:'ru-RU'});
+  page.setDefaultTimeout(6000);
+  const errors = [];
+  page.on('pageerror',error => errors.push(error.message));
+  const unavailable = route => route.fulfill({status:503,body:'Unavailable'});
+  await page.route('**/locales/ru/messages.json',unavailable,{times:1});
+  await page.route('**/locales/en/guide.html',unavailable,{times:1});
+  await page.goto(address());
+  await page.waitForSelector('.row');
+  assert.equal(await page.getAttribute('html','lang'),'en');
+  assert.equal(await page.evaluate(() => localStorage.getItem('conum.language')),null);
+  await page.click('#help');
+  await page.getByText('Could not load help. Please try again.',{exact:true}).waitFor();
+  await page.click('#close');
+  await page.click('#help');
+  await page.waitForSelector('#guide-content[lang="en"] p');
+  await page.click('#close');
+  await switchTo(page,'ru');
+  assert.equal(await page.evaluate(() => localStorage.getItem('conum.language')),'ru');
+  assert.deepEqual(errors,[]);
   await page.close();
 }
 
@@ -77,5 +120,6 @@ async function check(browser, locale, expected) {
       .filter(entry => entry.isDirectory()).map(entry => entry.name);
     for (const code of codes) await check(browser, code, code);
     if (!codes.includes('de')) await check(browser, 'de-DE', 'en');
+    await checkRecovery(browser);
   } finally { await browser.close(); }
 })().catch(err => { console.error(err); process.exitCode = 1; }).finally(() => server.close());
